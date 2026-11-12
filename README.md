@@ -19,7 +19,8 @@ On Linux (glibc; aarch64 or x86_64, the build machine's architecture) the same c
   - OpenSSL is bundled as shared libraries renamed `libssl-pyembed.so.N` and `libcrypto-pyembed.so.N`, so the system's OpenSSL cannot stand in for them; zlib, bzip2, libffi and SQLite are built from pinned, checksummed sources and linked statically, as are liblzma and zstd; readline, gdbm, dbm and tkinter are never built, whatever development packages the machine has
   - the build fails when a binary needs a glibc newer than 2.41 (Debian 13; set `GLIBC_FLOOR` to change it) or a library outside the distribution and the usual system ones (glibc, libgcc_s, libuuid, ncurses)
   - certificates come from the system: OpenSSL looks in `/etc/ssl`, and where there is no `/etc/ssl/cert.pem` a start-up hook (`_pyembed_ca.start`, and `_pyembed_ca.pth` for Python before 3.15) points `SSL_CERT_FILE` at the system's bundle (Debian, Ubuntu, Fedora, RHEL and others)
-  - `--use-replay` is macOS only for now; the module, thinning and analysis tools below are not ported yet
+  - `install_modules.sh` works on Linux too: pip installs into the distribution, and the run fails when an installed extension module needs a library that is neither in the distribution (a wheel's own, found through its run path) nor on the system (glibc and the libraries the manylinux policy lets wheels assume)
+  - `--use-replay` is macOS only for now; the thinning and analysis tools below are not ported yet
   
 Additional scripts:  
   - `install_modules.sh`: Installs additional Python modules into a relocatable Python distribution  

@@ -529,3 +529,82 @@ plat_run_tests_extra() { # <python> <test script>
         fi
     fi
 }
+
+# --- install_modules.sh -------------------------------------------------------
+
+# True when the distribution's libpython (else its interpreter) is a universal (fat) Mach-O file
+plat_is_universal_python() { # <python folder> <major.minor>
+    local main_binary="$1/lib/libpython$2.dylib"
+    if [ ! -f "$main_binary" ]; then
+        main_binary="$1/bin/python$2"
+    fi
+    if [ ! -f "$main_binary" ]; then
+        return 1
+    fi
+    local main_info=$(/usr/bin/lipo -info "$main_binary" 2>&1)
+    if echo "$main_info" | /usr/bin/grep -q "Architectures in the fat file"; then
+        return 0
+    fi
+    return 1
+}
+
+# Absolute references into the distribution in installed .so and .dylib files become
+# @executable_path-relative, so the distribution stays relocatable
+plat_relocate_installed_modules() { # <python folder>
+    local python_dir="$1"
+    echo ""
+    echo "Fixing absolute references in .so and .dylib linkage (recursive, only internal deps)..."
+    echo ""
+
+    local lib_root="$python_dir/lib"
+    local changed=0
+
+    local found_libraries=$(/usr/bin/find "$lib_root" -type f \( -name "*.so" -o -name "*.dylib" \))
+
+    if [ -z "$found_libraries" ]; then
+        echo "  No .so or .dylib files found."
+        return
+    fi
+
+    local file
+    while IFS= read -r file; do
+        # Skip empty lines (in case find adds trailing newline)
+        [ -z "$file" ] && continue
+
+        local rel_path="${file#$python_dir/}"
+        local file_name="${file##*/}"
+
+        /usr/bin/install_name_tool -id "@executable_path/../$rel_path" "$file" 2>/dev/null
+
+        local dependencies=$(/usr/bin/otool -L "$file" | /usr/bin/awk '/^[ \t]+[\/@]/ {print $1}')
+
+        local dep
+        while IFS= read -r dep; do
+            [ -z "$dep" ] && continue
+            if [[ "$dep" == "$python_dir/"* ]]; then
+                local dep_rel="${dep#$python_dir/}"
+                echo "  In $file_name: changing $dep to @executable_path/../$dep_rel"
+                /usr/bin/install_name_tool -change "$dep" "@executable_path/../$dep_rel" "$file"
+                ((changed++))
+            fi
+        done <<< "$dependencies"
+    done <<< "$found_libraries"
+
+    if ((changed == 0)); then
+        echo "  No internal absolute paths needed fixing."
+    else
+        echo "  Fixed $changed internal linkage reference(s)."
+    fi
+}
+
+plat_strip_installed_modules() { # <python folder>
+    echo "  From all .dylib and .so files"
+    /usr/bin/find "$1" -type f \( -name "*.dylib" -o -name "*.so" \) -exec echo "  Stripping {}" \; -exec /usr/bin/strip -x {} \;
+}
+
+# An installed module's dependencies outside the distribution and the system, one per line. None
+# checked on macOS yet (install_modules.sh never checked them there; Linux, where wheels bring
+# their own libraries, does)
+plat_installed_module_dependencies() { # <file>
+    return 0
+}

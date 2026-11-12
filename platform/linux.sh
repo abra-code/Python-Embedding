@@ -464,3 +464,71 @@ plat_external_dependencies() { # <file>
 plat_run_tests_extra() { # (one architecture: nothing more to run)
     return 0
 }
+
+# --- install_modules.sh -------------------------------------------------------
+
+# One architecture per Linux build: never universal
+plat_is_universal_python() { # <python folder> <major.minor>
+    return 1
+}
+
+# Nothing to relocate: wheels' extension modules find their own libraries through $ORIGIN run
+# paths (auditwheel's), and pip writes no absolute path into them
+plat_relocate_installed_modules() { # <python folder>
+    echo ""
+    echo "Linux: installed modules keep their own \$ORIGIN run paths; nothing to relocate"
+}
+
+plat_strip_installed_modules() { # <python folder>
+    echo "  From all .so files"
+    /usr/bin/find "$1" -type f \( -name "*.so" -o -name "*.so.*" \) -exec echo "  Stripping {}" \; -exec /usr/bin/strip --strip-unneeded {} \;
+}
+
+# What a wheel may need from the system besides PLAT_SYSTEM_LIBRARIES: the manylinux policy's list
+# (PEP 600; auditwheel does not bundle these), so pip's wheels pass
+PLAT_WHEEL_SYSTEM_LIBRARIES="libstdc++.so.6 libz.so.1 libresolv.so.2 libnsl.so.1 libexpat.so.1"
+
+# An installed module's NEEDED entries that are neither on the system allowlist, nor the
+# distribution's own libraries, nor found through the file's own run path (a wheel's bundled
+# libraries, as numpy.libs/ through $ORIGIN/../numpy.libs), one per line
+plat_installed_module_dependencies() { # <file>
+    # Without file or readelf every file would be skipped or show no NEEDED entry, and pass
+    local tool
+    for tool in /usr/bin/file /usr/bin/readelf; do
+        if [ ! -x "$tool" ]; then
+            echo "$tool(missing:-cannot-check;-install-the-file-and-binutils-packages)"
+            return 0
+        fi
+    done
+    /usr/bin/file -b "$1" 2>/dev/null | /usr/bin/grep -q '^ELF' || return 0
+    local origin="${1%/*}"
+    local run_path
+    run_path="$(/usr/bin/readelf -d "$1" 2>/dev/null | /usr/bin/sed -n 's/.*(\(RPATH\|RUNPATH\)).*\[\(.*\)\]/\2/p' | /usr/bin/head -n 1)"
+    local -a folders=()
+    if [ -n "$run_path" ]; then
+        IFS=':' read -r -a folders <<< "$run_path"
+    fi
+    local dependency folder found
+    plat_binary_deps "$1" | while IFS= read -r dependency; do
+        [ -z "$dependency" ] && continue
+        case " $PLAT_SYSTEM_LIBRARIES $PLAT_WHEEL_SYSTEM_LIBRARIES " in
+            *" $dependency "*) continue ;;
+        esac
+        case "$dependency" in
+            libssl-pyembed.so.*|libcrypto-pyembed.so.*|libpython3*) continue ;;
+        esac
+        found=0
+        for folder in ${folders[@]+"${folders[@]}"}; do
+            # Quoted replacement: bash 5.2 would put the matched text in place of an & in it
+            folder="${folder//\$\{ORIGIN\}/"$origin"}"
+            folder="${folder//\$ORIGIN/"$origin"}"
+            if [ -e "$folder/$dependency" ]; then
+                found=1
+            fi
+        done
+        if [ "$found" -eq 0 ]; then
+            echo "$dependency"
+        fi
+    done
+    return 0
+}

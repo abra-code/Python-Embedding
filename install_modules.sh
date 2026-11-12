@@ -1,12 +1,25 @@
 #!/bin/bash
 # install_modules.sh
-# Installs additional modules in a relocatable Python distribution for macOS.
+# Installs additional modules in a relocatable Python distribution, on macOS or Linux (what differs
+# is in the platform layer, platform/platform.sh).
 
 set -uo pipefail
 
 RED=$(printf '\033[91m')
 GREEN=$(printf '\033[92m')
 RESET=$(printf '\033[0m')
+
+SCRIPT_DIR="$(cd "$(/usr/bin/dirname "$0")" >/dev/null 2>&1 && pwd)"
+fail() {
+    echo "  ${RED}FATAL: $*${RESET}" >&2
+    exit 1
+}
+# What differs between macOS and Linux: the plat_* functions (platform/darwin.sh, platform/linux.sh)
+source "$SCRIPT_DIR/platform/platform.sh"
+if ! declare -F plat_is_universal_python >/dev/null; then
+    echo "${RED}FATAL: cannot load the platform layer: $SCRIPT_DIR/platform/platform.sh${RESET}" >&2
+    exit 1
+fi
 
 PYTHON_DIR=""
 MODULES=()
@@ -61,20 +74,7 @@ if [ -z "$MAJOR_MINOR" ]; then
 fi
 
 is_python_universal() {
-    local main_binary="${PYTHON_DIR}/lib/libpython${MAJOR_MINOR}.dylib"
-    if [ ! -f "$main_binary" ]; then
-        main_binary="${PYTHON_DIR}/bin/python${MAJOR_MINOR}"
-    fi
-
-    if [ ! -f "$main_binary" ]; then
-        return 1
-    fi
-
-    local main_info=$(/usr/bin/lipo -info "$main_binary" 2>&1)
-    if echo "$main_info" | /usr/bin/grep -q "Architectures in the fat file"; then
-        return 0
-    fi
-    return 1
+    plat_is_universal_python "$PYTHON_DIR" "$MAJOR_MINOR"
 }
 
 is_python_universal
@@ -147,56 +147,12 @@ fix_helper_shebangs() {
         echo "$first_line" | /usr/bin/grep -q '^#!.*python' || continue
 
         echo "  Changing shebang in $(basename "$script")"
-        /usr/bin/sed -i '' "1s|^#!.*|${python_shebang}|" "$script"
+        plat_sed_in_place "1s|^#!.*|${python_shebang}|" "$script"
     done
 }
 
 make_relocatable() {
-    echo ""
-    echo "Fixing absolute references in .so and .dylib linkage (recursive, only internal deps)..."
-    echo ""
-
-    local lib_root="$PYTHON_DIR/lib"
-    local changed=0
-
-    local found_libraries=$(/usr/bin/find "$lib_root" -type f \( -name "*.so" -o -name "*.dylib" \))
-
-    if [ -z "$found_libraries" ]; then
-        echo "  No .so or .dylib files found."
-        return
-    fi
-
-    local file
-    while IFS= read -r file; do
-        # Skip empty lines (in case find adds trailing newline)
-        [ -z "$file" ] && continue
-
-        local rel_path="${file#$PYTHON_DIR/}"
-        local file_name="${file##*/}"
-
-        /usr/bin/install_name_tool -id "@executable_path/../$rel_path" "$file" 2>/dev/null
-
-        local dependencies=$(/usr/bin/otool -L "$file" | /usr/bin/awk '/^[ \t]+[\/@]/ {print $1}')
-
-        local file_changed=0
-        local dep
-        while IFS= read -r dep; do
-            [ -z "$dep" ] && continue
-            if [[ "$dep" == "$PYTHON_DIR/"* ]]; then
-                local dep_rel="${dep#$PYTHON_DIR/}"
-                echo "  In $file_name: changing $dep to @executable_path/../$dep_rel"
-                /usr/bin/install_name_tool -change "$dep" "@executable_path/../$dep_rel" "$file"
-                ((file_changed++))
-                ((changed++))
-            fi
-        done <<< "$dependencies"
-    done <<< "$found_libraries"
-
-    if ((changed == 0)); then
-        echo "  No internal absolute paths needed fixing."
-    else
-        echo "  Fixed $changed internal linkage reference(s)."
-    fi
+    plat_relocate_installed_modules "$PYTHON_DIR"
 }
 
 strip_debug_symbols() {
@@ -204,8 +160,7 @@ strip_debug_symbols() {
     echo "==== Stripping debug symbols from .so and .dylib files ===="
     echo
 
-    echo "  From all .dylib and .so files"
-    /usr/bin/find "$PYTHON_DIR" -type f \( -name "*.dylib" -o -name "*.so" \) -exec echo "  Stripping {}" \; -exec /usr/bin/strip -x {} \;
+    plat_strip_installed_modules "$PYTHON_DIR"
 }
 
 verify_universal_binaries() {
@@ -264,6 +219,31 @@ verify_universal_binaries() {
     fi
 }
 
+# Every installed extension module's libraries are in the distribution or the system (on Linux: a
+# wheel's own libraries through its run path); not checked on macOS yet
+verify_installed_dependencies() {
+    echo
+    echo "==== Verifying installed modules depend only on the distribution and the system ===="
+    echo
+    local failed=0
+    local file missing
+    local candidates
+    candidates=$(/usr/bin/find "$PYTHON_DIR/lib/python${MAJOR_MINOR}/site-packages" -type f \( -name '*.so' -o -name '*.so.*' -o -name '*.dylib' \) 2>/dev/null)
+    while IFS= read -r file; do
+        [ -z "$file" ] && continue
+        missing=$(plat_installed_module_dependencies "$file")
+        if [ -n "$missing" ]; then
+            echo "  ${RED}FAIL${RESET}: ${file#"$PYTHON_DIR"/} needs: $(printf '%s ' $missing)"
+            failed=$((failed + 1))
+        fi
+    done <<< "$candidates"
+    if [ "$failed" -gt 0 ]; then
+        echo "  ${RED}Verification FAILED: $failed file(s) need libraries the distribution does not have${RESET}"
+        exit 1
+    fi
+    echo "  ${GREEN}OK: every installed module's libraries are in the distribution or the system${RESET}"
+}
+
 main() {
     install_modules
 
@@ -276,6 +256,7 @@ main() {
     make_relocatable
     strip_debug_symbols
     verify_universal_binaries
+    verify_installed_dependencies
 }
 
 main
