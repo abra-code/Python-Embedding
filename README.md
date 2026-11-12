@@ -9,7 +9,8 @@ Main script: `build-embedded-python.sh`
   - cross-compilation of single architecture is not supported by Python build system, i.e. you cannot build x86_64 on arm64 Mac but you can build universal binary with both architectures
   - pass `--lzma-version=auto` to include the `lzma` module (off by default); liblzma is linked statically into it
   - the text files of the finished distribution do not name the machine that built it: the build directory recorded by Python's generated configuration files (`_sysconfigdata_*.py`, `_sysconfig_vars_*.json`, `build-details.json`) is replaced with the placeholder `/embedded-python-build`, and pip's `RECORD` entries for bytecode written outside the distribution are dropped. Install paths are unaffected, since Python derives them from where the interpreter runs. `libpython` and `libcrypto` still carry the path as compiled-in strings
-  - tests scripts are run after a successful build and can also be executed separately
+  - tests scripts are run after a successful build and can also be executed separately; the HTTPS test fetches `https://www.python.org` unless `PYEMBED_TEST_HTTPS_URL` names another address
+  - the OpenSSL tarball is checked against the SHA-256 that openssl.org publishes, or GitHub's when openssl.org cannot be reached; make runs one job per processor
   
 Additional scripts:  
   - `install_modules.sh`: Installs additional Python modules into a relocatable Python distribution  

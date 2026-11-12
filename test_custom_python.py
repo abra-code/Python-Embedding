@@ -119,7 +119,10 @@ def test_ssl_https():
     import ssl
     import urllib.request
     ctx = ssl.create_default_context()
-    with urllib.request.urlopen("https://www.python.org", context=ctx, timeout=10) as r:
+    # PYEMBED_TEST_HTTPS_URL for a machine that cannot reach www.python.org (a build box that
+    # reaches only GitHub, for example)
+    url = os.environ.get("PYEMBED_TEST_HTTPS_URL", "https://www.python.org")
+    with urllib.request.urlopen(url, context=ctx, timeout=10) as r:
         data = r.read(100)
         print(f"HTTPS OK (status {r.status}, received {len(data)} bytes)")
 

@@ -8,6 +8,12 @@ RED=$(printf '\033[91m')
 GREEN=$(printf '\033[92m')
 RESET=$(printf '\033[0m')
 
+# make's job count: the processors online (it was a fixed 8); getconf answers on macOS and Linux
+BUILD_JOBS="$(/usr/bin/getconf _NPROCESSORS_ONLN 2>/dev/null)"
+case "$BUILD_JOBS" in
+    ""|0|*[!0-9]*) BUILD_JOBS=8 ;;
+esac
+
 VERSION="auto"
 ARCH="universal"
 OPENSSL_VERSION="auto"
@@ -427,13 +433,31 @@ fetch_openssl() {
             download_to "$github_url" "$tarball" || fail "could not download $github_url"
         fi
 
+        # The checksum from openssl.org, else the one GitHub publishes beside its release asset
+        # ("<hash> *<file>", which shasum --check reads): a tarball fetched from GitHub was
+        # otherwise never verified, and on a machine that reaches only GitHub that is every time.
         local checksum_downloaded=false
         /usr/bin/curl -L --silent --fail -o "${tarball}.sha256" "$checksum_url" && checksum_downloaded=true
+        if ! $checksum_downloaded; then
+            /usr/bin/curl -L --silent --fail -o "${tarball}.sha256" "${github_url}.sha256" && checksum_downloaded=true
+            if $checksum_downloaded; then
+                echo "  Checksum file from GitHub (openssl.org unreachable)"
+            fi
+        fi
 
         if $checksum_downloaded; then
             echo "  Verifying SHA256 checksum..."
+            # shasum --check verifies whichever file the line names, so a checksum file that
+            # named another file would pass: it has to name this tarball ("<hash> *<name>" or
+            # "<hash>  <name>")
             local checksum_ok=false
-            /usr/bin/shasum --algorithm 256 --check "${tarball}.sha256" && checksum_ok=true
+            local named_file
+            named_file="$(/usr/bin/awk 'NR == 1 { sub(/^\*/, "", $2); print $2 }' "${tarball}.sha256")"
+            if [ "$named_file" = "${tarball##*/}" ]; then
+                /usr/bin/shasum --algorithm 256 --check "${tarball}.sha256" && checksum_ok=true
+            else
+                echo "  The checksum file names \"$named_file\", not ${tarball##*/}"
+            fi
             /bin/rm -f "${tarball}.sha256"
 
             if $checksum_ok; then
@@ -448,7 +472,7 @@ fetch_openssl() {
                 exit 1
             fi
         else
-            echo "  No checksum file available - skipping verification"
+            echo "  ${RED}No checksum file available from openssl.org or GitHub - the tarball is NOT verified${RESET}"
         fi
     fi
 }
@@ -519,7 +543,7 @@ build_openssl() {
         run_checked "$OPENSSL_SRC/Configure" $config_target shared no-asm \
             --prefix="$arch_install" --openssldir="$arch_install/ssl"
 
-        run_checked /usr/bin/make -j8
+        run_checked /usr/bin/make -j"$BUILD_JOBS"
         run_checked /usr/bin/make install_sw install_ssldirs
         cd "$BUILD_FLAVOR_DIR" || fail "cannot enter $BUILD_FLAVOR_DIR"
     done
@@ -652,7 +676,7 @@ build_xz() {
             --disable-doc \
             --host="$host_arch-apple-darwin"
 
-        /usr/bin/make -j8
+        /usr/bin/make -j"$BUILD_JOBS"
         /usr/bin/make install
         cd "$BUILD_FLAVOR_DIR" || fail "cannot enter $BUILD_FLAVOR_DIR"
     done
@@ -807,7 +831,7 @@ build_and_install() {
     # the build has to place itself; the sequential path is already here.
     cd "$PYTHON_SRC" || fail "cannot enter $PYTHON_SRC"
 
-    run_checked /usr/bin/make -j8
+    run_checked /usr/bin/make -j"$BUILD_JOBS"
     run_checked /usr/bin/make install
 }
 
