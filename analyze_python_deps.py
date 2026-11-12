@@ -1214,6 +1214,45 @@ def size(path):
     return total
 
 
+def libs_folder_owners(dirs):
+    """Map each "<name>.libs" folder a wheel installed (auditwheel's bundled libraries on
+    Linux) to the other top-level names its distribution installed, read from the
+    .dist-info RECORD files in dirs: {"pillow.libs": {"PIL"}}. A folder no RECORD lists
+    is not in the map."""
+    owners = {}
+    for container in dirs:
+        if not container or not os.path.isdir(container):
+            continue
+        for entry in os.listdir(container):
+            if not entry.endswith(".dist-info"):
+                continue
+            record = os.path.join(container, entry, "RECORD")
+            try:
+                with open(record, encoding="utf-8") as f:
+                    lines = f.read().splitlines()
+            except OSError:
+                continue
+            tops = set()
+            for line in lines:
+                # A path holding a comma is CSV-quoted ("PIL/a,b.py",...): the top-level
+                # part never holds one, so dropping the opening quote is enough here
+                path = line.split(",", 1)[0].strip().lstrip('"')
+                if not path or path.startswith(("/", "..")):
+                    continue
+                top = path.split("/", 1)[0]
+                if top.endswith((".dist-info", ".data")) or top == "__pycache__":
+                    continue
+                if top.endswith(".py"):
+                    top = top[:-3]
+                elif "/" not in path and top.endswith(".so"):
+                    top = top.split(".")[0]
+                tops.add(top)
+            for top in tops:
+                if top.endswith(".libs"):
+                    owners.setdefault(top, set()).update(t for t in tops if not t.endswith(".libs"))
+    return owners
+
+
 def top_level_items(container, is_pkg_root=True):
     """Map top-level name -> path for a stdlib dir or a site-packages dir."""
     items = {}
@@ -1870,6 +1909,11 @@ def verify_plan(python_bin, plan, iso=None, root=None):
             _o, err = proc.communicate()
             timed_out = True
         errs = err.decode("utf-8", "replace")
+        # The error lines only: -X importtime logs every module imported, and a line ending in
+        # "| traceback" (the traceback module, which Pillow imports) matched the strict
+        # search for "Traceback" below, failing a run that had no error at all
+        error_text = "\n".join(line for line in errs.splitlines()
+                               if not line.startswith("import time:"))
         # The probe reports failures instead of raising, so collect both forms: a name it
         # could not import, and any ModuleNotFoundError that escaped normally.
         #
@@ -1909,7 +1953,7 @@ def verify_plan(python_bin, plan, iso=None, root=None):
                 print("      " + line, file=sys.stderr)
             continue
         if strict:
-            bad = bool(err_pat.search(errs)) or (not timed_out and proc.returncode not in (0, None))
+            bad = bool(err_pat.search(error_text)) or (not timed_out and proc.returncode not in (0, None))
         else:
             bad = bool(gone) or import_failed(errs)
         if bad:
@@ -1917,7 +1961,7 @@ def verify_plan(python_bin, plan, iso=None, root=None):
             regressions |= gone
             print("  [%d] FAILED: %s" % (i, cmd[:70]), file=sys.stderr)
             shown = 0
-            for line in errs.splitlines():
+            for line in error_text.splitlines():
                 if err_pat.search(line) or "Error:" in line or "SyntaxError" in line:
                     print("      " + line, file=sys.stderr)
                     shown += 1
@@ -2454,10 +2498,15 @@ def main(argv):
     # pkg.mod:callable, and "pkg.mod" would match no top-level item
     keep = (keep_trace | keep_log | extra | computed | {n.split(".")[0] for n in pth}
             | set(sys.builtin_module_names))
-    # A Linux wheel's own libraries are in <package>.libs beside the package (auditwheel; on
+    # A Linux wheel's own libraries are in <distribution>.libs beside the package (auditwheel; on
     # macOS they are inside it, <package>/.dylibs): nothing imports that folder, but the
-    # package's extension modules load from it, so it stays whenever the package does
-    keep |= {n for n in all_items if n.endswith(".libs") and n[:-len(".libs")] in keep}
+    # package's extension modules load from it, so it stays whenever the package does. The
+    # folder is named after the distribution, which can differ from the import name (Pillow:
+    # PIL and pillow.libs), so the owner is the distribution whose RECORD lists the folder;
+    # with no RECORD, the folder whose name is the package's
+    owners = libs_folder_owners([site] + ([args.packages] if args.packages else []))
+    keep |= {n for n in all_items if n.endswith(".libs")
+             and (n[:-len(".libs")] in keep or owners.get(n, set()) & keep)}
     # Coverage cross-check: source names these top-level modules but the trace never
     # loaded them -> an unexercised path or a dynamic import. They WILL be removed
     # unless you trace that path or --keep them.
