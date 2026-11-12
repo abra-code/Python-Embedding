@@ -151,6 +151,15 @@ plat_merge_static_lib() { # <output> <first> <second>
     fi
 }
 
+# Builds zstd's static library for one architecture, in its lib folder (a copy of the source per
+# architecture: zstd builds inside its tree). The "-mt" target: zstd's static library is otherwise
+# single-threaded, and compression.zstd then refuses nb_workers above 0.
+plat_build_zstd_lib() { # <architecture> <zstd lib folder>
+    echo "Building libzstd.a for $1..."
+    run_checked /usr/bin/make -C "$2" -j"$BUILD_JOBS" libzstd.a-mt \
+        CC="/usr/bin/clang -arch $1" CFLAGS="-O3 -fPIC -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET}"
+}
+
 # --- Python configure ---------------------------------------------------------
 
 # Python's configure flags that differ by system, each printed by its own function so the caller
@@ -453,6 +462,28 @@ plat_build_tree_references() { # <file> <build root>
 
     [ -n "$refs" ] && echo "$refs"
     [ -n "$rpaths" ] && echo "$rpaths" | /usr/bin/sed 's|^|    LC_RPATH |'
+    return 0
+}
+
+# Prints the dependencies of <file> that are neither in the distribution (@executable_path,
+# @loader_path, @rpath) nor the system's (/usr/lib, /System), one per line; nothing for a file that
+# is not Mach-O, or one whose dependencies are all fine. The file's own install name (the first
+# entry of a library) names itself and is skipped.
+plat_external_dependencies() { # <file>
+    /usr/bin/file "$1" 2>/dev/null | /usr/bin/grep -q 'Mach-O' || return 0
+    local own_id=""
+    own_id=$(/usr/bin/otool -D "$1" 2>/dev/null | /usr/bin/sed -n '2p')
+    /usr/bin/otool -L "$1" 2>/dev/null \
+        | /usr/bin/grep -E '^[[:space:]]' \
+        | /usr/bin/awk '{print $1}' \
+        | /usr/bin/sort -u \
+        | while IFS= read -r dependency; do
+            [ -n "$own_id" ] && [ "$dependency" = "$own_id" ] && continue
+            case "$dependency" in
+                @executable_path/*|@loader_path/*|@rpath/*|/usr/lib/*|/System/*) ;;
+                *) echo "$dependency" ;;
+            esac
+        done
     return 0
 }
 

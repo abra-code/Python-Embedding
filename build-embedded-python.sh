@@ -19,6 +19,7 @@ ARCH=""                   # the platform's default (plat_default_arch) unless --
 ARCH_GIVEN=false          # an empty --arch= is refused (plat_validate_arch), not defaulted
 OPENSSL_VERSION="auto"
 XZ_VERSION="none"
+ZSTD_VERSION="auto"       # zstd for compression.zstd (Python 3.14 and later), linked statically
 FINAL_DIR=""
 
 # --- replay build engine (alternative, non-default) -------------------------
@@ -47,6 +48,9 @@ Options:
   --lzma-version=VERSION      Build and statically link liblzma (xz-utils) at given version.
                               Use "auto" to auto-detect, or a specific version like "5.6.4".
                               Omit this flag to skip lzma (default: not built)
+  --zstd-version=VERSION      zstd version linked statically into _zstd (compression.zstd,
+                              Python 3.14 and later): "auto" (default) detects the latest,
+                              "none" builds Python without _zstd
   --output=path/to/final/dir  Optional path to final directory to place built products
   --help              Show this help message
 
@@ -90,6 +94,8 @@ while [[ $# -gt 0 ]]; do
         --openssl-version) shift; OPENSSL_VERSION="$1" ;;
         --lzma-version=*) XZ_VERSION="${1#*=}" ;;
         --lzma-version) shift; XZ_VERSION="$1" ;;
+        --zstd-version=*) ZSTD_VERSION="${1#*=}" ;;
+        --zstd-version) shift; ZSTD_VERSION="$1" ;;
         --output=*) FINAL_DIR="${1#*=}" ;;
         --output) shift; FINAL_DIR="$1" ;;
 
@@ -256,6 +262,9 @@ compute_paths() {
     XZ_SRC="${BUILD_FLAVOR_DIR}/xz-src"
     XZ_BUILD="${BUILD_FLAVOR_DIR}/xz-build"
     XZ_INSTALL="${BUILD_FLAVOR_DIR}/xz-install"
+    ZSTD_SRC="${BUILD_FLAVOR_DIR}/zstd-src"
+    ZSTD_BUILD="${BUILD_FLAVOR_DIR}/zstd-build"
+    ZSTD_INSTALL="${BUILD_FLAVOR_DIR}/zstd-install"
     INSTALL_DIR="${BUILD_FLAVOR_DIR}/install"
     STAMP_DIR="${BUILD_FLAVOR_DIR}/stamps"
     if [ -z "$FINAL_DIR" ]; then
@@ -651,6 +660,118 @@ build_xz() {
     /usr/bin/file "$XZ_INSTALL/lib/liblzma.a"
 }
 
+# zstd: Python 3.14 added compression.zstd (_zstd). Built from source and linked statically, as
+# liblzma is: left to itself, configure found the build machine's libzstd through pkg-config (a
+# Homebrew one), and _zstd then depended on /opt/homebrew/.../libzstd.1.dylib, which no other Mac
+# has.
+zstd_wanted() {
+    [ "$ZSTD_VERSION" = "none" ] && return 1
+    local minor="${MAJOR_MINOR#3.}"
+    case "$minor" in
+        ""|*[!0-9]*) return 1 ;;
+    esac
+    [ "$minor" -ge 14 ]
+}
+
+detect_latest_zstd() {
+    echo "Detecting latest stable zstd version..."
+
+    local latest_url
+    latest_url=$(/usr/bin/curl -s --head -w '%{redirect_url}' https://github.com/facebook/zstd/releases/latest 2>/dev/null || echo "")
+
+    if [[ "$latest_url" =~ /tag/v([0-9][0-9.]*)$ ]]; then
+        ZSTD_VERSION="${BASH_REMATCH[1]}"
+        echo "  Detected: $ZSTD_VERSION"
+    else
+        ZSTD_VERSION="1.5.7"
+        echo "  ${RED}Detection failed - falling back to $ZSTD_VERSION${RESET}"
+    fi
+    echo
+}
+
+zstd_tarball_path() { echo "$DOWNLOAD_DIR/zstd-${ZSTD_VERSION}.tar.gz"; }
+
+fetch_zstd() {
+    zstd_wanted || return 0
+
+    echo
+    echo "==== Downloading zstd ===="
+    echo
+
+    local tarball; tarball=$(zstd_tarball_path)
+    local url="https://github.com/facebook/zstd/releases/download/v${ZSTD_VERSION}/zstd-${ZSTD_VERSION}.tar.gz"
+
+    echo "Downloading zstd source (${ZSTD_VERSION})..."
+    /bin/mkdir -pv "$DOWNLOAD_DIR"
+    cd "$DOWNLOAD_DIR" || fail "cannot enter $DOWNLOAD_DIR"
+
+    if [ -f "$tarball" ]; then
+        echo "  zstd tarball already present in downloads"
+    else
+        download_to "$url" "$tarball" || fail "could not download $url"
+    fi
+}
+
+unpack_zstd() {
+    zstd_wanted || return 0
+
+    echo
+    echo "==== Unpacking zstd source ===="
+    echo
+
+    local tarball; tarball=$(zstd_tarball_path)
+    [ -f "$tarball" ] || fail "zstd tarball not found: $tarball"
+
+    /bin/rm -rf "$ZSTD_SRC"
+    /bin/mkdir -pv "$ZSTD_SRC"
+    run_checked /usr/bin/tar xf "$tarball" -C "$ZSTD_SRC" --strip-components=1
+}
+
+download_zstd() {
+    zstd_wanted || return 0
+
+    if [[ "$ZSTD_VERSION" == "auto" ]]; then
+        detect_latest_zstd
+    fi
+
+    fetch_zstd
+    unpack_zstd
+}
+
+# libzstd.a for each architecture (merged for universal), with its three public headers
+build_zstd() {
+    zstd_wanted || return 0
+
+    echo
+    echo "==== Building zstd ${ZSTD_VERSION} as static library ===="
+    echo
+
+    plat_dependency_build_environment
+
+    cd "$BUILD_FLAVOR_DIR" || fail "cannot enter $BUILD_FLAVOR_DIR"
+    /bin/rm -rf "$ZSTD_BUILD" "$ZSTD_INSTALL"
+    /bin/mkdir -pv "$ZSTD_BUILD" "$ZSTD_INSTALL/lib" "$ZSTD_INSTALL/include"
+
+    local target_archs=($(plat_target_archs "$ARCH"))
+
+    local per_arch_libs=()
+    local host_arch
+    for host_arch in "${target_archs[@]}"; do
+        # zstd's library builds inside its own source tree, so one copy per architecture
+        local arch_src="${ZSTD_BUILD}/${host_arch}"
+        run_checked /bin/cp -R "$ZSTD_SRC" "$arch_src"
+        plat_build_zstd_lib "$host_arch" "$arch_src/lib"
+        per_arch_libs+=("$arch_src/lib/libzstd.a")
+    done
+
+    run_checked /bin/cp "${per_arch_libs[0]}" "$ZSTD_INSTALL/lib/libzstd.a"
+    plat_merge_static_lib "$ZSTD_INSTALL/lib/libzstd.a" "${per_arch_libs[0]}" "${per_arch_libs[1]:-}"
+    run_checked /bin/cp "$ZSTD_SRC/lib/zstd.h" "$ZSTD_SRC/lib/zstd_errors.h" "$ZSTD_SRC/lib/zdict.h" "$ZSTD_INSTALL/include/"
+
+    echo "  Static libzstd built at: $ZSTD_INSTALL/lib/libzstd.a"
+    /usr/bin/file "$ZSTD_INSTALL/lib/libzstd.a"
+}
+
 setup_lzma_module() {
     [ "$XZ_VERSION" = "none" ] && return 0
 
@@ -721,6 +842,9 @@ configure_python() {
         --with-openssl="$OPENSSL_INSTALL"
         "$(plat_python_openssl_rpath_flag)"
         --disable-tkinter
+        # _decimal from CPython's own libmpdec: with the default (a system libmpdec, which macOS
+        # and most Linux systems lack) configure silently fell back to the slow pure-Python decimal
+        --with-system-libmpdec=no
     )
 
     flags+=("$(plat_python_environment_flag)")
@@ -736,7 +860,17 @@ configure_python() {
     plat_python_configure_arch_flags
     flags+=(${PLAT_PYTHON_CONFIGURE_FLAGS[@]+"${PLAT_PYTHON_CONFIGURE_FLAGS[@]}"})
 
-    run_checked ./configure "${flags[@]}"
+    if zstd_wanted; then
+        flags+=(LIBZSTD_CFLAGS="-I${ZSTD_INSTALL}/include")
+        flags+=(LIBZSTD_LIBS="${ZSTD_INSTALL}/lib/libzstd.a")
+    fi
+
+    # pkg-config sees none of the build machine's libraries: what configure finds that way (a
+    # Homebrew libzstd, a Homebrew liblzma when --lzma-version is not given) is linked from where
+    # it lies and missing on every other machine. Our own dependencies are handed over above.
+    local no_pkgconfig="${BUILD_FLAVOR_DIR}/no-pkgconfig"
+    /bin/mkdir -p "$no_pkgconfig"
+    PKG_CONFIG_LIBDIR="$no_pkgconfig" PKG_CONFIG_PATH="" run_checked ./configure "${flags[@]}"
 
 }
 
@@ -1045,6 +1179,63 @@ verify_universal_binaries() {
     plat_verify_binaries
 }
 
+# Every binary depends only on the distribution itself and the system's own libraries
+# (plat_external_dependencies says what is outside both). A dependency elsewhere loads on the
+# build machine and nowhere else: _zstd linked Homebrew's libzstd that way, unnoticed, because
+# verify_no_build_paths looks only for paths into the build tree.
+verify_external_dependencies() {
+    echo
+    echo "==== Verifying binaries depend only on the distribution and the system ===="
+    echo
+
+    local offenders=0 binary outside
+    local candidates
+    candidates=$(/usr/bin/find "$FINAL_DIR" -type f \( -name '*.dylib' -o -name '*.so' -o -name '*.so.*' -o -perm -u+x \))
+    while IFS= read -r binary; do
+        [ -z "$binary" ] && continue
+        outside=$(plat_external_dependencies "$binary")
+        if [ -n "$outside" ]; then
+            echo "  ${RED}FAIL${RESET}: ${binary#"$FINAL_DIR"/} depends on:"
+            echo "$outside" | /usr/bin/sed 's|^|    |'
+            offenders=$((offenders + 1))
+        fi
+    done <<< "$candidates"
+
+    if [ "$offenders" -gt 0 ]; then
+        fail "$offenders binary/binaries depend on libraries outside the distribution and the system"
+    fi
+    echo "  ${GREEN}OK: every dependency is in the distribution or the system${RESET}"
+}
+
+# The extension modules a distribution must have: a module whose library configure did not find is
+# left out with a single line in make's output (or falls back to pure Python, as _decimal did), so
+# the build fails here instead
+verify_required_modules() {
+    echo
+    echo "==== Verifying the required extension modules import ===="
+    echo
+
+    local modules="_ssl _hashlib _ctypes _sqlite3 _bz2 zlib _decimal pyexpat _elementtree _uuid"
+    if [ "$XZ_VERSION" != "none" ]; then
+        modules="$modules _lzma"
+    fi
+    if zstd_wanted; then
+        modules="$modules _zstd"
+    fi
+
+    local python_bin="$FINAL_DIR/bin/python3"
+    local missing="" module
+    for module in $modules; do
+        # -I: neither PYTHONPATH nor the current folder (a source tree's Modules/_decimal folder
+        # imports as a namespace package) can stand in for a missing module
+        "$python_bin" -I -c "import $module" > /dev/null 2>&1 || missing="$missing $module"
+    done
+    if [ -n "$missing" ]; then
+        fail "required extension modules do not import:$missing"
+    fi
+    echo "  ${GREEN}OK:${RESET} $modules"
+}
+
 calc_size() {
     local dir="$1"
     if [ -d "$dir" ]; then
@@ -1273,9 +1464,11 @@ verify_no_build_paths() {
 # run on every invocation, which is what you want from a verification phase.
 task_verify() {
     verify_universal_binaries
+    verify_external_dependencies
     verify_python_symlinks
     verify_no_build_paths
     run_tests
+    verify_required_modules
     print_summary
 }
 
@@ -1303,6 +1496,11 @@ run_task() {
             ;;
     esac
     case "$TASK" in
+        fetch_zstd|unpack_zstd|build_zstd)
+            [ "$ZSTD_VERSION" = "auto" ] && fail "task $TASK requires a resolved --zstd-version"
+            ;;
+    esac
+    case "$TASK" in
         fetch_xz|unpack_xz|build_xz|setup_lzma_module)
             case "$XZ_VERSION" in
                 auto|none) fail "task $TASK requires a resolved --lzma-version (got \"$XZ_VERSION\")" ;;
@@ -1322,6 +1520,9 @@ run_task() {
         fetch_xz)            fetch_xz ;;
         unpack_xz)           unpack_xz ;;
         build_xz)            build_xz ;;
+        fetch_zstd)          fetch_zstd ;;
+        unpack_zstd)         unpack_zstd ;;
+        build_zstd)          build_zstd ;;
         setup_lzma_module)   setup_lzma_module ;;
         configure_python)    task_configure_python ;;
         build_python)        task_build_python ;;
@@ -1383,8 +1584,15 @@ set_task_arguments() {
     # being built at all: configure_python adds the include/lib flags for it,
     # and postprocess runs verify_lzma_static only when it is enabled.
     case "$task" in
-        fetch_xz|unpack_xz|build_xz|setup_lzma_module|configure_python|postprocess)
+        fetch_xz|unpack_xz|build_xz|setup_lzma_module|configure_python|postprocess|verify)
             TASK_ARGS+=("--lzma-version=$XZ_VERSION") ;;
+    esac
+
+    # Read by the zstd phases, and by configure_python (the static library's flags) and verify
+    # (whether _zstd is required).
+    case "$task" in
+        fetch_zstd|unpack_zstd|build_zstd|configure_python|verify)
+            TASK_ARGS+=("--zstd-version=$ZSTD_VERSION") ;;
     esac
 
     # Only the phases that place or inspect the finished distribution.
@@ -1415,6 +1623,12 @@ add_execute_step() {
     # names. Editing a build phase would otherwise leave its stale product
     # cached, so the script is declared an input of every step that runs it.
     inputs+=("$SCRIPT_PATH")
+    # And so is the platform layer it sources: an edit to platform/darwin.sh alone (a configure
+    # target, a strip option) changes what a step does without changing this script
+    local platform_file
+    for platform_file in "$SCRIPT_DIR"/platform/*.sh; do
+        [ -f "$platform_file" ] && inputs+=("$platform_file")
+    done
 
     set_task_arguments "$task"
     local -a args=("${TASK_ARGS[@]}")
@@ -1470,6 +1684,10 @@ generate_playlist() {
     local libcrypto="$OPENSSL_INSTALL/lib/$(plat_shared_lib_file libcrypto)"
     local xz_configure="$XZ_SRC/configure"
     local liblzma="$XZ_INSTALL/lib/liblzma.a"
+    local zstd_tarball zstd_makefile libzstd
+    zstd_tarball=$(zstd_tarball_path)
+    zstd_makefile="$ZSTD_SRC/lib/Makefile"
+    libzstd="$ZSTD_INSTALL/lib/libzstd.a"
     local python_exe="$INSTALL_DIR/bin/python${MAJOR_MINOR}"
     local libpython="$INSTALL_DIR/lib/$(plat_libpython_file "$MAJOR_MINOR")"
     local final_exe="$FINAL_DIR/bin/python${MAJOR_MINOR}"
@@ -1509,6 +1727,16 @@ generate_playlist() {
             --outputs "$setup_local"
 
         configure_inputs+=("$liblzma" "$setup_local")
+    fi
+
+    if zstd_wanted; then
+        add_execute_step fetch_zstd  --outputs "$zstd_tarball"
+        add_execute_step unpack_zstd --inputs "$zstd_tarball" --outputs "$zstd_makefile"
+        add_execute_step build_zstd \
+            --inputs "$zstd_makefile" ${toolchain[@]+"${toolchain[@]}"} \
+            --outputs "$libzstd"
+
+        configure_inputs+=("$libzstd")
     fi
 
     add_execute_step configure_python \
@@ -1593,12 +1821,25 @@ resolve_versions() {
         detect_latest_xz
     fi
 
+    # Not built for this Python (before 3.14): "none", so that a new zstd release does not change
+    # the command line, and so the cache identity, of configure_python and verify
+    if ! zstd_wanted; then
+        ZSTD_VERSION="none"
+    elif [ "$ZSTD_VERSION" = "auto" ]; then
+        detect_latest_zstd
+    fi
+
     echo "  Python  : $VERSION"
     echo "  OpenSSL : $OPENSSL_VERSION"
     if [ "$XZ_VERSION" = "none" ]; then
         echo "  lzma    : not built"
     else
         echo "  lzma    : $XZ_VERSION"
+    fi
+    if zstd_wanted; then
+        echo "  zstd    : $ZSTD_VERSION"
+    else
+        echo "  zstd    : not built"
     fi
 }
 
@@ -1687,6 +1928,8 @@ main() {
     build_openssl
     download_xz
     build_xz
+    download_zstd
+    build_zstd
     setup_lzma_module
     configure_python
     build_and_install
@@ -1704,8 +1947,10 @@ main() {
     finalize
     rename_build_artifacts
     verify_universal_binaries
+    verify_external_dependencies
     verify_python_symlinks
     run_tests
+    verify_required_modules
     print_summary
 }
 
