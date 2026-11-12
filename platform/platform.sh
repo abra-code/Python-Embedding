@@ -17,8 +17,12 @@ case "$_plat_system" in
         PLAT_NAME="darwin"
         source "$_plat_dir/darwin.sh"
         ;;
+    Linux)
+        PLAT_NAME="linux"
+        source "$_plat_dir/linux.sh"
+        ;;
     *)
-        printf 'FATAL: this build is not ported to %s (macOS only so far)\n' "$_plat_system" >&2
+        printf 'FATAL: this build is not ported to %s (macOS and Linux only)\n' "$_plat_system" >&2
         exit 1
         ;;
 esac

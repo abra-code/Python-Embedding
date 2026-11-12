@@ -289,6 +289,9 @@ prepare() {
     /bin/mkdir -pv "${PYTHONPYCACHEPREFIX}"
     /bin/mkdir -pv "${DOWNLOAD_DIR}"
 
+    # The tools the system's post-processing needs (Linux: patchelf)
+    plat_prepare_tools
+
     echo
     echo "Python version : $VERSION"
     echo "Target architecture : $ARCH"
@@ -544,7 +547,7 @@ build_openssl() {
         plat_configure_openssl "$host_arch" "$arch_install"
 
         run_checked /usr/bin/make -j"$BUILD_JOBS"
-        run_checked /usr/bin/make install_sw install_ssldirs
+        run_checked /usr/bin/make $(plat_openssl_install_targets)
         cd "$BUILD_FLAVOR_DIR" || fail "cannot enter $BUILD_FLAVOR_DIR"
     done
 
@@ -847,7 +850,12 @@ configure_python() {
         --with-system-libmpdec=no
     )
 
-    flags+=("$(plat_python_environment_flag)")
+    # A system with no such flag (Linux) adds nothing, not an empty argument
+    local environment_flag
+    environment_flag="$(plat_python_environment_flag)"
+    if [ -n "$environment_flag" ]; then
+        flags+=("$environment_flag")
+    fi
 
     if [ "$XZ_VERSION" != "none" ]; then
         # Point Python's configure at the static liblzma headers/lib so it can
@@ -1441,7 +1449,7 @@ verify_no_build_paths() {
 
     local offenders=0 binary refs
     local candidates
-    candidates=$(/usr/bin/find "$FINAL_DIR" -type f \( -name '*.dylib' -o -name '*.so' -o -perm -u+x \))
+    candidates=$(/usr/bin/find "$FINAL_DIR" -type f \( -name '*.dylib' -o -name '*.so' -o -name '*.so.*' -o -perm -u+x \))
 
     while IFS= read -r binary; do
         [ -z "$binary" ] && continue
@@ -1849,6 +1857,7 @@ build_with_replay() {
     echo
 
     validate_arch
+    plat_replay_supported || fail "--use-replay is not supported on this system yet; build without it"
     resolve_versions
     check_paths_for_variable_syntax
 
@@ -1930,6 +1939,7 @@ main() {
     build_xz
     download_zstd
     build_zstd
+    plat_build_extra_dependencies
     setup_lzma_module
     configure_python
     build_and_install
@@ -1949,6 +1959,7 @@ main() {
     verify_universal_binaries
     verify_external_dependencies
     verify_python_symlinks
+    verify_no_build_paths
     run_tests
     verify_required_modules
     print_summary

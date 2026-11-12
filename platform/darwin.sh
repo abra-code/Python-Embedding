@@ -88,7 +88,27 @@ plat_toolchain_inputs() {
     fi
 }
 
+# The replay engine runs this build on macOS
+plat_replay_supported() {
+    return 0
+}
+
+# No tools to fetch: the Xcode command line tools have them all
+plat_prepare_tools() {
+    return 0
+}
+
 # --- dependency builds --------------------------------------------------------
+
+# zlib, bzip2, libffi and SQLite come from the SDK on macOS
+plat_build_extra_dependencies() {
+    return 0
+}
+
+# OpenSSL's make targets that install it (its configuration folder is inside the build tree)
+plat_openssl_install_targets() {
+    echo "install_sw install_ssldirs"
+}
 
 # The environment every dependency build compiles in
 plat_dependency_build_environment() {
