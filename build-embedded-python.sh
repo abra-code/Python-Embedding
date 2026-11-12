@@ -15,7 +15,8 @@ case "$BUILD_JOBS" in
 esac
 
 VERSION="auto"
-ARCH="universal"
+ARCH=""                   # the platform's default (plat_default_arch) unless --arch
+ARCH_GIVEN=false          # an empty --arch= is refused (plat_validate_arch), not defaulted
 OPENSSL_VERSION="auto"
 XZ_VERSION="none"
 FINAL_DIR=""
@@ -83,8 +84,8 @@ while [[ $# -gt 0 ]]; do
         --help) show_help ;;
         --version=*) VERSION="${1#*=}" ;;
         --version) shift; VERSION="$1" ;;
-        --arch=*) ARCH="${1#*=}" ;;
-        --arch) shift; ARCH="$1" ;;
+        --arch=*) ARCH="${1#*=}"; ARCH_GIVEN=true ;;
+        --arch) shift; ARCH="$1"; ARCH_GIVEN=true ;;
         --openssl-version=*) OPENSSL_VERSION="${1#*=}" ;;
         --openssl-version) shift; OPENSSL_VERSION="$1" ;;
         --lzma-version=*) XZ_VERSION="${1#*=}" ;;
@@ -129,10 +130,19 @@ if [ -n "$FINAL_DIR" ]; then
     FINAL_DIR="${FINAL_DIR%/}"   # remove trailing slash if any
 fi
 
-MACOSX_DEPLOYMENT_TARGET="11.0"
-
 SCRIPT_DIR="$(cd "$(/usr/bin/dirname "$0")" >/dev/null 2>&1 && pwd)"  # absolute path to script dir
 SCRIPT_PATH="$SCRIPT_DIR/$(/usr/bin/basename "$0")"  # absolute path to this script
+
+# What differs between macOS and Linux: the plat_* functions (platform/darwin.sh, platform/linux.sh)
+source "$SCRIPT_DIR/platform/platform.sh"
+# Without the layer every plat_* call is "command not found", which this script does not stop on
+if ! declare -F plat_default_arch >/dev/null; then
+    echo "${RED}FATAL: cannot load the platform layer: $SCRIPT_DIR/platform/platform.sh${RESET}" >&2
+    exit 1
+fi
+if [ -z "$ARCH" ] && ! $ARCH_GIVEN; then
+    ARCH="$(plat_default_arch)"
+fi
 
 # Invocation directory. Playlist steps run as separate processes with no control
 # over their working directory, so they are handed the anchor explicitly and
@@ -220,15 +230,12 @@ detect_latest_python() {
 
     # All strategies failed
     VERSION="3.14.2"
-    echo "  ${RED}Detection failed — falling back to $VERSION${RESET}"
+    echo "  ${RED}Detection failed - falling back to $VERSION${RESET}"
     echo "  You can specify a version explicitly with --version=X.Y.Z"
 }
 
 validate_arch() {
-    case "$ARCH" in
-        universal|arm64|x86_64) ;;
-        *) echo "Invalid ARCH: $ARCH (must be universal, arm64, or x86_64)"; exit 1 ;;
-    esac
+    plat_validate_arch "$ARCH"
 }
 
 # Derive every build path from the resolved version and architecture. Pure and
@@ -384,7 +391,7 @@ detect_latest_openssl_36x() {
     fi
 
     OPENSSL_VERSION="3.6.2"
-    echo "  ${RED}Detection failed — falling back to $OPENSSL_VERSION${RESET}"
+    echo "  ${RED}Detection failed - falling back to $OPENSSL_VERSION${RESET}"
 }
 
 # Python 3.14.x and earlier are incompatible with OpenSSL 4.x (fixed in Python 3.15+).
@@ -507,20 +514,13 @@ build_openssl() {
     echo "==== Building OpenSSL ${OPENSSL_VERSION} as shared libs ===="
     echo
 
-    export MACOSX_DEPLOYMENT_TARGET
+    plat_dependency_build_environment
 
     cd "$BUILD_FLAVOR_DIR" || fail "cannot enter $BUILD_FLAVOR_DIR"
     /bin/rm -rf "$OPENSSL_BUILD" "$OPENSSL_INSTALL"
     /bin/mkdir -pv "$OPENSSL_BUILD" "$OPENSSL_INSTALL"
 
-    local target_archs=()
-    if [ "$ARCH" = "universal" ]; then
-        target_archs=("x86_64" "arm64")
-    elif [ "$ARCH" = "arm64" ]; then
-        target_archs=("arm64")
-    else
-        target_archs=("x86_64")
-    fi
+    local target_archs=($(plat_target_archs "$ARCH"))
 
     local per_arch_installs=()
     local host_arch
@@ -532,16 +532,7 @@ build_openssl() {
 
         cd "$arch_build" || fail "cannot enter $arch_build"
 
-        local config_target
-        if [ "$host_arch" = "arm64" ]; then
-            config_target="darwin64-arm64-cc"
-        else
-            config_target="darwin64-x86_64-cc"
-        fi
-
-        echo "Configuring OpenSSL for $host_arch (shared)..."
-        run_checked "$OPENSSL_SRC/Configure" $config_target shared no-asm \
-            --prefix="$arch_install" --openssldir="$arch_install/ssl"
+        plat_configure_openssl "$host_arch" "$arch_install"
 
         run_checked /usr/bin/make -j"$BUILD_JOBS"
         run_checked /usr/bin/make install_sw install_ssldirs
@@ -550,18 +541,7 @@ build_openssl() {
 
     /bin/cp -R "${per_arch_installs[0]}/"* "$OPENSSL_INSTALL/"
 
-    if [ "$ARCH" = "universal" ]; then
-        echo "Creating universal dylibs via lipo..."
-        run_checked /usr/bin/lipo -create \
-            "${per_arch_installs[0]}/lib/libssl.dylib" \
-            "${per_arch_installs[1]}/lib/libssl.dylib" \
-            -output "$OPENSSL_INSTALL/lib/libssl.dylib"
-
-        run_checked /usr/bin/lipo -create \
-            "${per_arch_installs[0]}/lib/libcrypto.dylib" \
-            "${per_arch_installs[1]}/lib/libcrypto.dylib" \
-            -output "$OPENSSL_INSTALL/lib/libcrypto.dylib"
-    fi
+    plat_merge_openssl "${per_arch_installs[0]}" "${per_arch_installs[1]:-}"
 }
 
 detect_latest_xz() {
@@ -575,7 +555,7 @@ detect_latest_xz() {
         echo "  Detected: $XZ_VERSION"
     else
         XZ_VERSION="5.8.3"
-        echo "  ${RED}Detection failed — falling back to $XZ_VERSION${RESET}"
+        echo "  ${RED}Detection failed - falling back to $XZ_VERSION${RESET}"
     fi
     echo
 }
@@ -636,20 +616,13 @@ build_xz() {
     echo "==== Building xz-utils ${XZ_VERSION} as static library ===="
     echo
 
-    export MACOSX_DEPLOYMENT_TARGET
+    plat_dependency_build_environment
 
     cd "$BUILD_FLAVOR_DIR" || fail "cannot enter $BUILD_FLAVOR_DIR"
     /bin/rm -rf "$XZ_BUILD" "$XZ_INSTALL"
     /bin/mkdir -pv "$XZ_BUILD" "$XZ_INSTALL"
 
-    local target_archs=()
-    if [ "$ARCH" = "universal" ]; then
-        target_archs=("x86_64" "arm64")
-    elif [ "$ARCH" = "arm64" ]; then
-        target_archs=("arm64")
-    else
-        target_archs=("x86_64")
-    fi
+    local target_archs=($(plat_target_archs "$ARCH"))
 
     local per_arch_installs=()
     local host_arch
@@ -661,20 +634,7 @@ build_xz() {
 
         cd "$arch_build" || fail "cannot enter $arch_build"
 
-        echo "Configuring xz for $host_arch (static only)..."
-        CC="/usr/bin/clang -arch $host_arch" \
-        run_checked "$XZ_SRC/configure" \
-            --prefix="$arch_install" \
-            --disable-shared \
-            --enable-static \
-            --with-pic \
-            --disable-xz \
-            --disable-xzdec \
-            --disable-lzmadec \
-            --disable-lzmainfo \
-            --disable-scripts \
-            --disable-doc \
-            --host="$host_arch-apple-darwin"
+        plat_configure_xz "$host_arch" "$arch_install"
 
         /usr/bin/make -j"$BUILD_JOBS"
         /usr/bin/make install
@@ -684,13 +644,8 @@ build_xz() {
     # Copy first arch install as base
     /bin/cp -R "${per_arch_installs[0]}/"* "$XZ_INSTALL/"
 
-    if [ "$ARCH" = "universal" ]; then
-        echo "Creating universal static library via lipo..."
-        /usr/bin/lipo -create \
-            "${per_arch_installs[0]}/lib/liblzma.a" \
-            "${per_arch_installs[1]}/lib/liblzma.a" \
-            -output "$XZ_INSTALL/lib/liblzma.a"
-    fi
+    plat_merge_static_lib "$XZ_INSTALL/lib/liblzma.a" \
+        "${per_arch_installs[0]}/lib/liblzma.a" "${per_arch_installs[1]:-}/lib/liblzma.a"
 
     echo "  Static liblzma built at: $XZ_INSTALL/lib/liblzma.a"
     /usr/bin/file "$XZ_INSTALL/lib/liblzma.a"
@@ -735,33 +690,7 @@ copy_and_relocate_openssl_dylibs() {
     echo "==== Copying and relocating bundled OpenSSL shared libraries ===="
     echo
 
-    /bin/mkdir -pv "$INSTALL_DIR/lib"
-    echo "  Copying libssl.dylib and libcrypto.dylib"
-    run_checked /bin/cp -v "$OPENSSL_INSTALL/lib/libssl.dylib" "$OPENSSL_INSTALL/lib/libcrypto.dylib" "$INSTALL_DIR/lib/"
-
-    cd "$INSTALL_DIR/lib" || fail "cannot enter $INSTALL_DIR/lib"
-    echo "  Stripping debug symbols from dylibs"
-    /usr/bin/strip -x -v libssl.dylib libcrypto.dylib
-
-    # An install name that did not get rewritten is the difference between a
-    # relocatable distribution and one that only works on this machine, so these
-    # are fatal rather than best-effort.
-    echo "  Setting relative install names"
-    run_checked /usr/bin/install_name_tool -id "@executable_path/../lib/libssl.dylib" libssl.dylib
-    run_checked /usr/bin/install_name_tool -id "@executable_path/../lib/libcrypto.dylib" libcrypto.dylib
-
-    echo "  Fixing all libcrypto references in libssl.dylib"
-    local crypto_refs
-    crypto_refs=$( /usr/bin/otool -L libssl.dylib | /usr/bin/awk '/libcrypto/ {print $1}' )
-    
-    if [ -n "$crypto_refs" ]; then
-        local crypto_ref
-        while IFS= read -r crypto_ref; do
-            [ -z "$crypto_ref" ] && continue
-            echo "    Changing: $crypto_ref -> @executable_path/../lib/libcrypto.dylib"
-            /usr/bin/install_name_tool -change "$crypto_ref" "@executable_path/../lib/libcrypto.dylib" libssl.dylib
-        done <<< "$crypto_refs"
-    fi
+    plat_install_openssl_libs
 }
 
 configure_python() {
@@ -790,11 +719,11 @@ configure_python() {
         --with-lto
         --prefix="$INSTALL_DIR"
         --with-openssl="$OPENSSL_INSTALL"
-        --with-openssl-rpath=auto
+        "$(plat_python_openssl_rpath_flag)"
         --disable-tkinter
     )
 
-    flags+=(MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET})
+    flags+=("$(plat_python_environment_flag)")
 
     if [ "$XZ_VERSION" != "none" ]; then
         # Point Python's configure at the static liblzma headers/lib so it can
@@ -804,19 +733,8 @@ configure_python() {
         flags+=(LDFLAGS="-L${XZ_INSTALL}/lib")
     fi
 
-    if [ "$ARCH" = "universal" ]; then
-        flags+=(--enable-universalsdk --with-universal-archs=universal2)
-        echo "Configuring Python for universal2"
-    else
-        
-        # Detect the build machine architecture
-        local build_arch
-        build_arch=$(/usr/bin/uname -m)
-        
-        if [ "$build_arch" != "$ARCH" ]; then
-            echo "Building single $ARCH architecture on $build_arch machine is not supported. Build 'universal' instead"
-        fi
-    fi
+    plat_python_configure_arch_flags
+    flags+=(${PLAT_PYTHON_CONFIGURE_FLAGS[@]+"${PLAT_PYTHON_CONFIGURE_FLAGS[@]}"})
 
     run_checked ./configure "${flags[@]}"
 
@@ -852,7 +770,7 @@ fix_helper_shebangs() {
         echo "$first_line" | /usr/bin/grep -q '^#!.*python' || continue
 
         echo "  Changing shebang in $(basename "$script")"
-        /usr/bin/sed -i '' "1s|^#!.*|${python_shebang}|" "$script"
+        plat_sed_in_place "1s|^#!.*|${python_shebang}|" "$script"
     done
 }
 
@@ -867,8 +785,8 @@ fix_pkgconfig() {
 
         echo "  Updating $pc"
         # Replace absolute prefix with ${prefix} (already is) and ensure no hard absolute
-        /usr/bin/sed -i '' "s|^prefix=.*|prefix=\${pcfiledir}/../..|" "$pc"  # relative from .pc location
-        /usr/bin/sed -i '' "s|$INSTALL_DIR|\${prefix}|g" "$pc"
+        plat_sed_in_place "s|^prefix=.*|prefix=\${pcfiledir}/../..|" "$pc"  # relative from .pc location
+        plat_sed_in_place "s|$INSTALL_DIR|\${prefix}|g" "$pc"
     done
 }
 
@@ -877,11 +795,7 @@ strip_debug_symbols() {
     echo "==== Stripping debug symbols ===="
     echo
 
-    echo "  From python${MAJOR_MINOR} tool"
-    /usr/bin/strip -x -v "$INSTALL_DIR/bin/python${MAJOR_MINOR}"
-
-    echo "  From all .dylib and .so files"
-    /usr/bin/find "$INSTALL_DIR" -type f \( -name "*.dylib" -o -name "*.so" \) -exec echo "  Stripping {}" \; -exec /usr/bin/strip -x {} \;
+    plat_strip_debug_symbols
 }
 
 make_relocatable() {
@@ -889,17 +803,7 @@ make_relocatable() {
     echo "==== Making libpython and python${MAJOR_MINOR} tool relocatable ===="
     echo
 
-    local lib_name="libpython${MAJOR_MINOR}.dylib"
-    local lib_path="lib/${lib_name}"
-    local exe="bin/python${MAJOR_MINOR}"
-
-    echo "  Setting ID on $lib_path"
-    run_checked /usr/bin/install_name_tool -id "@executable_path/../lib/${lib_name}" "$INSTALL_DIR/$lib_path"
-
-    echo "  Fixing load command in executable $INSTALL_DIR/$exe"
-    run_checked /usr/bin/install_name_tool -change "$INSTALL_DIR/lib/${lib_name}" \
-                               "@executable_path/../lib/${lib_name}" \
-                               "$INSTALL_DIR/$exe"
+    plat_relocate_libpython
 }
 
 relocate_ssl_extensions() {
@@ -907,56 +811,7 @@ relocate_ssl_extensions() {
     echo "==== Relocating OpenSSL references in _ssl and _hashlib extensions ===="
     echo
 
-    local dynload_dir="$INSTALL_DIR/lib/python${MAJOR_MINOR}/lib-dynload"
-    cd "$dynload_dir" || fail "cannot enter $dynload_dir"
-
-    # Find all potential old OpenSSL paths from the build
-    local old_ssl_paths
-    old_ssl_paths=$( /usr/bin/find "$OPENSSL_BUILD" -name 'libssl*.dylib' 2>/dev/null | /usr/bin/sort -u )
-    
-    local old_crypto_paths
-    old_crypto_paths=$( /usr/bin/find "$OPENSSL_BUILD" -name 'libcrypto*.dylib' 2>/dev/null | /usr/bin/sort -u )
-
-    if [ -z "$old_ssl_paths" ] && [ -z "$old_crypto_paths" ]; then
-        echo "  No build-time OpenSSL dylibs found — nothing to relocate"
-        return 0
-    fi
-
-    local ext
-    local old_path
-    for ext in _ssl*.so _hashlib*.so; do
-        [ -f "$ext" ] || continue
-
-        echo "  Processing extension: $ext"
-
-        # Fix all libssl references
-        if [ -n "$old_ssl_paths" ]; then
-            while IFS= read -r old_path; do
-                [ -z "$old_path" ] && continue
-                local has_ref
-                has_ref=$( /usr/bin/otool -L "$ext" | /usr/bin/grep -F "$old_path" || echo "" )
-                
-                if [ -n "$has_ref" ]; then
-                    echo "    Changing libssl: $old_path -> @executable_path/../lib/libssl.dylib"
-                    /usr/bin/install_name_tool -change "$old_path" "@executable_path/../lib/libssl.dylib" "$ext"
-                fi
-            done <<< "$old_ssl_paths"
-        fi
-
-        # Fix all libcrypto references
-        if [ -n "$old_crypto_paths" ]; then
-            while IFS= read -r old_path; do
-                [ -z "$old_path" ] && continue
-                local has_ref
-                has_ref=$( /usr/bin/otool -L "$ext" | /usr/bin/grep -F "$old_path" || echo "" )
-                
-                if [ -n "$has_ref" ]; then
-                    echo "    Changing libcrypto: $old_path -> @executable_path/../lib/libcrypto.dylib"
-                    /usr/bin/install_name_tool -change "$old_path" "@executable_path/../lib/libcrypto.dylib" "$ext"
-                fi
-            done <<< "$old_crypto_paths"
-        fi
-    done
+    plat_relocate_ssl_extensions
 }
 
 # Remove LC_RPATH entries that point into the build tree.
@@ -973,39 +828,7 @@ strip_build_rpaths() {
     echo "==== Removing rpaths that point into the build tree ===="
     echo
 
-    local binary rpath paths removed=0
-    local candidates
-    candidates=$(/usr/bin/find "$INSTALL_DIR" -type f \( -name '*.dylib' -o -name '*.so' -o -perm -u+x \))
-
-    while IFS= read -r binary; do
-        [ -z "$binary" ] && continue
-        /usr/bin/file "$binary" 2>/dev/null | /usr/bin/grep -q 'Mach-O' || continue
-
-        # Each LC_RPATH prints as "path <value> (offset N)" below the command.
-        paths=$(/usr/bin/otool -l "$binary" 2>/dev/null \
-            | /usr/bin/grep -A2 'cmd LC_RPATH' \
-            | /usr/bin/sed -n 's|^ *path \(.*\) (offset [0-9]*)$|\1|p' \
-            | /usr/bin/sort -u)
-
-        [ -z "$paths" ] && continue
-
-        while IFS= read -r rpath; do
-            [ -z "$rpath" ] && continue
-            case "$rpath" in
-                "$BUILD_ROOT"*)
-                    echo "  $(/usr/bin/basename "$binary"): removing $rpath"
-                    run_checked /usr/bin/install_name_tool -delete_rpath "$rpath" "$binary"
-                    removed=$((removed + 1))
-                    ;;
-            esac
-        done <<< "$paths"
-    done <<< "$candidates"
-
-    if [ "$removed" -eq 0 ]; then
-        echo "  No build-tree rpaths found"
-    else
-        echo "  Removed $removed rpath entries"
-    fi
+    plat_strip_build_search_paths
 }
 
 verify_lzma_static() {
@@ -1025,7 +848,7 @@ verify_lzma_static() {
 
         echo "  Checking: $ext"
         local lzma_dylib_ref
-        lzma_dylib_ref=$(/usr/bin/otool -L "$ext" | /usr/bin/grep "liblzma" || echo "")
+        lzma_dylib_ref=$(plat_binary_deps "$ext" | /usr/bin/grep "liblzma" || echo "")
 
         if [ -n "$lzma_dylib_ref" ]; then
             echo "  ${RED}FAIL: _lzma has dynamic dependency on liblzma:${RESET}"
@@ -1046,42 +869,7 @@ verify_lzma_static() {
 }
 
 install_additional_modules() {
-    echo
-    echo "==== Installing certifi for SSL certificate verification ===="
-    echo
-
-    # Fatal: shipping without certifi silently disables certificate verification
-    # for anything that relies on it, and a transient PyPI failure would
-    # otherwise be recorded by the cache as a completed post-processing step.
-    run_checked "${INSTALL_DIR}/bin/python${MAJOR_MINOR}" -m pip install --verbose certifi --trusted-host pypi.org --trusted-host pypi.python.org --trusted-host files.pythonhosted.org
-
-	# For universal builds only: install universalPip to enable universal2 module installs later
-     if [ "$ARCH" = "universal" ]; then
-         echo ""
-         echo "  universal build detected; installing universalPip (uPip) for universal2 pip installs"
-
-         # Force regex to build universal2 before uPip (uPip depends on regex)
-         echo "  Installing regex as universal2 first..."
-         export ARCHFLAGS="-arch x86_64 -arch arm64"
-         "${INSTALL_DIR}/bin/python${MAJOR_MINOR}" -m pip install --verbose --no-binary :all: --no-deps regex --trusted-host pypi.org --trusted-host pypi.python.org --trusted-host files.pythonhosted.org
-         unset ARCHFLAGS
-
-         "${INSTALL_DIR}/bin/python${MAJOR_MINOR}" -m pip install --verbose universalPip --trusted-host pypi.org --trusted-host pypi.python.org --trusted-host files.pythonhosted.org
-
-        # Patch the broken uPip script (wrong import: uPip.cli instead of universalPip.cli)
-        local upip_script="${INSTALL_DIR}/bin/uPip"
-        if [ -f "$upip_script" ]; then
-            echo "  Patching uPip script (fixing import from uPip.cli to universalPip.cli)"
-            /usr/bin/sed -i '' 's/from uPip.cli/from universalPip.cli/' "$upip_script"
-            # Optional: make it executable just in case
-            /bin/chmod +x "$upip_script"
-            echo "  Patch applied."
-        else
-            echo "  Warning: uPip script not found after install — skipping patch"
-        fi
-    else
-        echo "  Single-arch build, skipping universalPip installation"
-    fi
+    plat_post_install_modules
 }
 
 deployment_cleanup() {
@@ -1098,7 +886,7 @@ deployment_cleanup() {
     /bin/rm -rfv share/man
 
     echo "  Removing config directory (static lib + build files)"
-    /bin/rm -rfv "lib/python${MAJOR_MINOR}/config-${MAJOR_MINOR}-darwin"
+    /bin/rm -rfv "lib/python${MAJOR_MINOR}/$(plat_config_dir_name "$MAJOR_MINOR")"
 
     echo "  Removing *-intel64 binaries (universal build)"
     /bin/rm -fv bin/*-intel64
@@ -1197,7 +985,7 @@ scrub_build_paths() {
     while IFS= read -r text_file; do
         [ -z "$text_file" ] && continue
         [ -L "$text_file" ] && continue
-        LC_ALL=C /usr/bin/sed -i '' "s|${pattern}|${BUILD_PATH_PLACEHOLDER}|g" "$text_file"
+        LC_ALL=C plat_sed_in_place "s|${pattern}|${BUILD_PATH_PLACEHOLDER}|g" "$text_file"
         status=$?
         [ "$status" -ne 0 ] && fail "cannot rewrite $text_file"
         echo "  Rewrote ${text_file#"$INSTALL_DIR"/}"
@@ -1215,7 +1003,7 @@ scrub_build_paths() {
             LC_ALL=C /usr/bin/grep -qF -- "$HOME/" "$sysconfig_file"
             status=$?
             [ "$status" -ne 0 ] && continue
-            LC_ALL=C /usr/bin/sed -i '' "s|${home_pattern}/|~/|g" "$sysconfig_file"
+            LC_ALL=C plat_sed_in_place "s|${home_pattern}/|~/|g" "$sysconfig_file"
             status=$?
             [ "$status" -ne 0 ] && fail "cannot rewrite $sysconfig_file"
             echo "  Rewrote the home directory in ${sysconfig_file#"$INSTALL_DIR"/}"
@@ -1254,59 +1042,7 @@ scrub_build_paths() {
 }
 
 verify_universal_binaries() {
-    local target_dir="$FINAL_DIR"
-
-    if [ "$ARCH" != "universal" ]; then
-        echo
-        echo "  Skipping universal binary verification for single-architecture build"
-        echo
-        return 0
-    fi
-
-    echo
-    echo "==== Verifying all binaries are universal (arm64 + x86_64) ===="
-    echo
-
-    local failed=0
-    local total=0
-    local binary file_info
-    local temp_list="/tmp/verify_binaries_$$"
-
-    local executable_files=$(/usr/bin/find "$target_dir" -type f \( -name '*.dylib' -o -name '*.so' -o -perm -u+x \))
-
-    while IFS= read -r binary; do
-        [ -z "$binary" ] && continue
-        total=$((total + 1))
-
-        file_info=$(/usr/bin/file "$binary" 2>/dev/null)
-
-        is_mach_o=$(echo "$file_info" | /usr/bin/grep -c "Mach-O")
-        if [ "$is_mach_o" -eq 0 ]; then
-            continue
-        fi
-
-        is_universal=$(echo "$file_info" | /usr/bin/grep -c "Mach-O.*universal")
-        if [ "$is_universal" -eq 0 ]; then
-            echo "  ${RED}FAIL${RESET}: $binary - not universal"
-            failed=$((failed + 1))
-            continue
-        fi
-
-        has_arm64=$(echo "$file_info" | /usr/bin/grep -c "arm64")
-        has_x86_64=$(echo "$file_info" | /usr/bin/grep -c "x86_64")
-        if [ "$has_arm64" -eq 0 ] || [ "$has_x86_64" -eq 0 ]; then
-            echo "  ${RED}FAIL${RESET}: $binary - missing architectures"
-            failed=$((failed + 1))
-        fi
-    done <<< "$executable_files"
-
-    echo
-    if [ $failed -gt 0 ]; then
-        echo "  ${RED}Verification FAILED: $failed universal binary issues found${RESET}"
-        exit 1
-    else
-        echo "  ${GREEN}All Mach-O binaries verified as universal (arm64 + x86_64)${RESET}"
-    fi
+    plat_verify_binaries
 }
 
 calc_size() {
@@ -1348,15 +1084,7 @@ finalize_copy() {
     /bin/rm -rf "$FINAL_DIR"  # remove dir from prior run if exists
     /bin/mkdir -pv "$(/usr/bin/dirname "$FINAL_DIR")"
 
-    if /bin/cp -Rc "$INSTALL_DIR" "$FINAL_DIR" 2>/dev/null; then
-        echo "  Cloned $INSTALL_DIR -> $FINAL_DIR (copy-on-write)"
-    else
-        # Not APFS, or a filesystem that cannot clone: fall back to a deep copy.
-        # ditto is used rather than cp -R because it carries symlinks, modes and
-        # extended attributes across without further flags.
-        echo "  Clone unavailable - performing a full copy"
-        run_checked /usr/bin/ditto "$INSTALL_DIR" "$FINAL_DIR"
-    fi
+    plat_clone_tree "$INSTALL_DIR" "$FINAL_DIR"
 }
 
 rename_build_artifacts() {
@@ -1411,29 +1139,11 @@ run_tests() {
     local test_exit=$?
     if [ $test_exit -ne 0 ]; then
         echo
-        echo "  ${RED}FATAL: sanity tests failed — see output above${RESET}"
+        echo "  ${RED}FATAL: sanity tests failed - see output above${RESET}"
         exit 1
     fi
 
-    if [ "$ARCH" = "universal" ]; then
-        local build_arch
-        build_arch=$(/usr/bin/uname -m)
-
-        if [ "$build_arch" = "arm64" ]; then
-            local is_rosetta_available=$(/usr/bin/arch -x86_64 /usr/bin/uname -m)
-            if [ "$is_rosetta_available" = "x86_64" ]; then
-                echo "  Executing Intel code under Rosetta to verify universal binary:"
-                echo "  arch --x86_64 $python_bin $test_script"
-                /usr/bin/arch --x86_64 "$python_bin" "$test_script"
-                local rosetta_exit=$?
-                if [ $rosetta_exit -ne 0 ]; then
-                    echo
-                    echo "  ${RED}FATAL: sanity tests failed under Rosetta — see output above${RESET}"
-                    exit 1
-                fi
-            fi
-        fi
-    fi
+    plat_run_tests_extra "$python_bin" "$test_script"
 }
 
 print_summary() {
@@ -1538,33 +1248,16 @@ verify_no_build_paths() {
     echo "==== Verifying no references into the build tree remain ===="
     echo
 
-    local offenders=0 binary refs rpaths
+    local offenders=0 binary refs
     local candidates
     candidates=$(/usr/bin/find "$FINAL_DIR" -type f \( -name '*.dylib' -o -name '*.so' -o -perm -u+x \))
 
     while IFS= read -r binary; do
         [ -z "$binary" ] && continue
-        /usr/bin/file "$binary" 2>/dev/null | /usr/bin/grep -q 'Mach-O' || continue
-
-        # Dependencies and install names. Only indented lines are examined:
-        # otool prints an unindented header per architecture slice naming the
-        # file itself, which would match whenever --output puts the finished
-        # distribution underneath the build root.
-        refs=$(/usr/bin/otool -L "$binary" 2>/dev/null \
-            | /usr/bin/grep -E '^[[:space:]]' | /usr/bin/grep -F "$BUILD_ROOT")
-
-        # Runtime search paths. otool -L does not print LC_RPATH at all, so a
-        # check built only on it would miss the one load command this build is
-        # actually in the habit of leaving behind.
-        rpaths=$(/usr/bin/otool -l "$binary" 2>/dev/null \
-            | /usr/bin/grep -A2 'cmd LC_RPATH' \
-            | /usr/bin/sed -n 's|^ *path \(.*\) (offset [0-9]*)$|\1|p' \
-            | /usr/bin/grep -F "$BUILD_ROOT")
-
-        if [ -n "$refs" ] || [ -n "$rpaths" ]; then
+        refs=$(plat_build_tree_references "$binary" "$BUILD_ROOT")
+        if [ -n "$refs" ]; then
             echo "  ${RED}FAIL${RESET}: $binary still references the build tree:"
-            [ -n "$refs" ] && echo "$refs"
-            [ -n "$rpaths" ] && echo "$rpaths" | /usr/bin/sed 's|^|    LC_RPATH |'
+            echo "$refs"
             offenders=$((offenders + 1))
         fi
     done <<< "$candidates"
@@ -1773,23 +1466,21 @@ generate_playlist() {
     local py_makefile="$PYTHON_SRC/Makefile"
     local setup_local="$PYTHON_SRC/Modules/Setup.local"
     local ossl_configure="$OPENSSL_SRC/Configure"
-    local libssl="$OPENSSL_INSTALL/lib/libssl.dylib"
-    local libcrypto="$OPENSSL_INSTALL/lib/libcrypto.dylib"
+    local libssl="$OPENSSL_INSTALL/lib/$(plat_shared_lib_file libssl)"
+    local libcrypto="$OPENSSL_INSTALL/lib/$(plat_shared_lib_file libcrypto)"
     local xz_configure="$XZ_SRC/configure"
     local liblzma="$XZ_INSTALL/lib/liblzma.a"
     local python_exe="$INSTALL_DIR/bin/python${MAJOR_MINOR}"
-    local libpython="$INSTALL_DIR/lib/libpython${MAJOR_MINOR}.dylib"
+    local libpython="$INSTALL_DIR/lib/$(plat_libpython_file "$MAJOR_MINOR")"
     local final_exe="$FINAL_DIR/bin/python${MAJOR_MINOR}"
 
-    # The real compiler behind /usr/bin/clang, which is only a stub that does
-    # not change when Xcode does. Declaring it makes a toolchain upgrade
-    # invalidate everything compiled with the previous one.
+    # The compiler files a toolchain upgrade changes (plat_toolchain_inputs): declaring them makes
+    # an upgrade invalidate everything compiled with the previous one.
     local -a toolchain=()
-    local clang_path
-    clang_path=$(/usr/bin/xcrun --find clang 2>/dev/null)
-    if [ -n "$clang_path" ] && [ -f "$clang_path" ]; then
-        toolchain=("$clang_path")
-    fi
+    local toolchain_file
+    while IFS= read -r toolchain_file; do
+        [ -n "$toolchain_file" ] && toolchain+=("$toolchain_file")
+    done <<< "$(plat_toolchain_inputs)"
 
     # Python and OpenSSL are fetched, unpacked and built independently of each
     # other; the graph replay derives from these declarations is what lets the
@@ -1845,7 +1536,7 @@ generate_playlist() {
     add_execute_step postprocess \
         --inputs "$(stamp_path build-python)" "$libssl" "$libcrypto" \
         --outputs "$(stamp_path postprocess)" \
-                  "$INSTALL_DIR/lib/libssl.dylib" "$INSTALL_DIR/lib/libcrypto.dylib"
+                  "$INSTALL_DIR/lib/$(plat_shared_lib_file libssl)" "$INSTALL_DIR/lib/$(plat_shared_lib_file libcrypto)"
 
     # Whole directories, not just the interpreter. The install tree is what is
     # actually copied, and the output tree is what must be rebuilt if anything
