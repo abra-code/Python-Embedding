@@ -1218,8 +1218,10 @@ def libs_folder_owners(dirs):
     """Map each "<name>.libs" folder a wheel installed (auditwheel's bundled libraries on
     Linux) to the other top-level names its distribution installed, read from the
     .dist-info RECORD files in dirs: {"pillow.libs": {"PIL"}}. A folder no RECORD lists
-    is not in the map."""
+    is not in the map. Also returns each folder's .dist-info name:
+    {"pillow.libs": "pillow-13.0.0.dist-info"}."""
     owners = {}
+    dist_infos = {}
     for container in dirs:
         if not container or not os.path.isdir(container):
             continue
@@ -1250,7 +1252,8 @@ def libs_folder_owners(dirs):
             for top in tops:
                 if top.endswith(".libs"):
                     owners.setdefault(top, set()).update(t for t in tops if not t.endswith(".libs"))
-    return owners
+                    dist_infos.setdefault(top, entry)  # site-packages first, as dirs lists it
+    return owners, dist_infos
 
 
 def top_level_items(container, is_pkg_root=True):
@@ -2504,9 +2507,16 @@ def main(argv):
     # folder is named after the distribution, which can differ from the import name (Pillow:
     # PIL and pillow.libs), so the owner is the distribution whose RECORD lists the folder;
     # with no RECORD, the folder whose name is the package's
-    owners = libs_folder_owners([site] + ([args.packages] if args.packages else []))
-    keep |= {n for n in all_items if n.endswith(".libs")
-             and (n[:-len(".libs")] in keep or owners.get(n, set()) & keep)}
+    owners, owner_dist_infos = libs_folder_owners([site] + ([args.packages] if args.packages else []))
+    kept_libs = {n for n in all_items if n.endswith(".libs")
+                 and (n[:-len(".libs")] in keep or owners.get(n, set()) & keep)}
+    keep |= kept_libs
+    # And, where the folder's name is not its package's (pillow.libs beside PIL), the owning
+    # .dist-info, so the RECORD that ties them is still there when the thinned tree is thinned
+    # again; a folder named after its package needs no RECORD, so its .dist-info can go
+    keep |= {owner_dist_infos[n] for n in kept_libs
+             if n[:-len(".libs")] not in keep and n in owner_dist_infos
+             and owner_dist_infos[n] in all_items}
     # Coverage cross-check: source names these top-level modules but the trace never
     # loaded them -> an unexercised path or a dynamic import. They WILL be removed
     # unless you trace that path or --keep them.
