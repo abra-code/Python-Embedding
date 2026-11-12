@@ -209,10 +209,11 @@ class Isolation:
         for var in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE",
                     "_PYTHON_SYSCONFIGDATA_NAME", "PYTHON_LAZY_IMPORTS"):
             env.pop(var, None)
-        # DYLD_* too. The embedded interpreter is ad-hoc signed with no library
-        # validation, so an inherited DYLD_INSERT_LIBRARIES would load code from outside
-        # the bundle - and check() cannot see that, because it only inspects sys.path.
-        for var in [k for k in env if k.startswith("DYLD_")]:
+        # DYLD_* too (LD_* on Linux). The embedded interpreter is ad-hoc signed with no
+        # library validation, so an inherited DYLD_INSERT_LIBRARIES (LD_PRELOAD,
+        # LD_LIBRARY_PATH) would load code from outside the bundle - and check() cannot
+        # see that, because it only inspects sys.path.
+        for var in [k for k in env if k.startswith(("DYLD_", "LD_"))]:
             env.pop(var, None)
         env["PYTHONNOUSERSITE"] = "1"
         env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -1305,7 +1306,7 @@ print(json.dumps(sorted(n for n in found if n)))
     # makes the probe name a module that does not exist here - and because the answer is
     # non-empty, the pattern fallback below would not fire and nothing would warn. That
     # is the original bug with an extra step. Reproduced, hence the scrub.
-    env = {k: v for k, v in os.environ.items() if not k.startswith("DYLD_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("DYLD_", "LD_"))}
     for var in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE",
                 "_PYTHON_SYSCONFIGDATA_NAME"):
         env.pop(var, None)
@@ -2447,7 +2448,16 @@ def main(argv):
     for f in args.runtime_log:
         keep_log |= load_log(f)
     computed = computed_name_imports(python_bin, all_items)
-    keep = keep_trace | keep_log | extra | computed | set(sys.builtin_module_names)
+    # pth: what .pth and .start files import at every start-up (Linux's certificate hook,
+    # _pyembed_ca, for one); the trace does not always log them, and removing one breaks
+    # every run of the interpreter. Top-level names, as keep holds: a .start file names
+    # pkg.mod:callable, and "pkg.mod" would match no top-level item
+    keep = (keep_trace | keep_log | extra | computed | {n.split(".")[0] for n in pth}
+            | set(sys.builtin_module_names))
+    # A Linux wheel's own libraries are in <package>.libs beside the package (auditwheel; on
+    # macOS they are inside it, <package>/.dylibs): nothing imports that folder, but the
+    # package's extension modules load from it, so it stays whenever the package does
+    keep |= {n for n in all_items if n.endswith(".libs") and n[:-len(".libs")] in keep}
     # Coverage cross-check: source names these top-level modules but the trace never
     # loaded them -> an unexercised path or a dynamic import. They WILL be removed
     # unless you trace that path or --keep them.

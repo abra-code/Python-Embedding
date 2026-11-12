@@ -20,7 +20,8 @@ On Linux (glibc; aarch64 or x86_64, the build machine's architecture) the same c
   - the build fails when a binary needs a glibc newer than 2.41 (Debian 13; set `GLIBC_FLOOR` to change it) or a library outside the distribution and the usual system ones (glibc, libgcc_s, libuuid, ncurses)
   - certificates come from the system: OpenSSL looks in `/etc/ssl`, and where there is no `/etc/ssl/cert.pem` a start-up hook (`_pyembed_ca.start`, and `_pyembed_ca.pth` for Python before 3.15) points `SSL_CERT_FILE` at the system's bundle (Debian, Ubuntu, Fedora, RHEL and others)
   - `install_modules.sh` works on Linux too: pip installs into the distribution, and the run fails when an installed extension module needs a library that is neither in the distribution (a wheel's own, found through its run path) nor on the system (glibc and the libraries the manylinux policy lets wheels assume)
-  - `--use-replay` is macOS only for now; the thinning and analysis tools below are not ported yet
+  - the thinning tools below work on Linux too: `thin_python_distribution.sh` removes the renamed OpenSSL (and the certificate hook with `ssl`), and closure thinning keeps start-up modules and a wheel's `<package>.libs` folder
+  - `--use-replay` is macOS only for now
   
 Additional scripts:  
   - `install_modules.sh`: Installs additional Python modules into a relocatable Python distribution  
