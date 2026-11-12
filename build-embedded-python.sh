@@ -51,6 +51,8 @@ Options:
   --zstd-version=VERSION      zstd version linked statically into _zstd (compression.zstd,
                               Python 3.14 and later): "auto" (default) detects the latest,
                               "none" builds Python without _zstd
+  --glibc-floor=VERSION       Linux: the newest glibc a binary may need (default 2.41, Debian 13);
+                              the build fails above it. Also the GLIBC_FLOOR variable. macOS ignores it
   --output=path/to/final/dir  Optional path to final directory to place built products
   --help              Show this help message
 
@@ -96,6 +98,8 @@ while [[ $# -gt 0 ]]; do
         --lzma-version) shift; XZ_VERSION="$1" ;;
         --zstd-version=*) ZSTD_VERSION="${1#*=}" ;;
         --zstd-version) shift; ZSTD_VERSION="$1" ;;
+        --glibc-floor=*) GLIBC_FLOOR="${1#*=}" ;;
+        --glibc-floor) shift; GLIBC_FLOOR="$1" ;;
         --output=*) FINAL_DIR="${1#*=}" ;;
         --output) shift; FINAL_DIR="$1" ;;
 

@@ -15,8 +15,9 @@
 # (linux_pyembed_ca.py) is copied from here
 PLAT_FILES_DIR="$_plat_dir"
 
-# The newest glibc symbol version a binary may need: Debian 13, OMC's Linux floor
-GLIBC_FLOOR="${GLIBC_FLOOR:-2.41}"
+# The newest glibc symbol version a binary may need: Debian 13, OMC's Linux floor. Only an
+# unset value takes the default: an empty one (--glibc-floor with no value) fails validation
+GLIBC_FLOOR="${GLIBC_FLOOR-2.41}"
 
 # The bundled OpenSSL is renamed (libssl-pyembed.so.N, libcrypto-pyembed.so.N, with matching shared
 # object names), so a system libssl.so.N loaded first by anything in the process cannot take its
