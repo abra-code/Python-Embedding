@@ -487,6 +487,11 @@ plat_is_universal_python() { # <python folder> <major.minor>
     return 1
 }
 
+# No universal installs on Linux (no uPip, no delocate)
+plat_prepare_universal_installs() { # <python folder> <major.minor>
+    return 0
+}
+
 # Nothing to relocate: wheels' extension modules find their own libraries through $ORIGIN run
 # paths (auditwheel's), and pip writes no absolute path into them
 plat_relocate_installed_modules() { # <python folder>

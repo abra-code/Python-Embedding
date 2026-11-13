@@ -1650,9 +1650,10 @@ add_execute_step() {
     # cached, so the script is declared an input of every step that runs it.
     inputs+=("$SCRIPT_PATH")
     # And so is the platform layer it sources: an edit to platform/darwin.sh alone (a configure
-    # target, a strip option) changes what a step does without changing this script
+    # target, a strip option) changes what a step does without changing this script, and so are
+    # the files it copies or appends into the distribution (platform/*.py)
     local platform_file
-    for platform_file in "$SCRIPT_DIR"/platform/*.sh; do
+    for platform_file in "$SCRIPT_DIR"/platform/*.sh "$SCRIPT_DIR"/platform/*.py; do
         [ -f "$platform_file" ] && inputs+=("$platform_file")
     done
 

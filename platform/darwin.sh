@@ -8,6 +8,10 @@
 # Globals read: ARCH, MAJOR_MINOR, INSTALL_DIR, OPENSSL_INSTALL, OPENSSL_BUILD, OPENSSL_SRC,
 # XZ_SRC, BUILD_ROOT, FINAL_DIR, RED, GREEN, RESET. Helpers called: run_checked, fail.
 
+# This layer's folder (platform.sh unsets its own variable once loaded): the delocate patch
+# (darwin_delocate_lipo_patch.py) is read from here
+PLAT_FILES_DIR="$_plat_dir"
+
 # The macOS release the distribution runs on, at least
 MACOSX_DEPLOYMENT_TARGET="11.0"
 
@@ -392,6 +396,7 @@ plat_post_install_modules() {
         else
             echo "  Warning: uPip script not found after install - skipping patch"
         fi
+        plat_prepare_universal_installs "$INSTALL_DIR" "$MAJOR_MINOR" || fail "cannot patch delocate for Xcode 27's lipo"
     else
         echo "  Single-arch build, skipping universalPip installation"
     fi
@@ -553,6 +558,37 @@ plat_is_universal_python() { # <python folder> <major.minor>
     return 1
 }
 
+# Readies uPip's universal2 installs: delocate (a universalPip dependency) fuses the two
+# single-architecture wheels with lipo, and since Xcode 27 every fuse failed on the files that are
+# not Mach-O (platform/darwin_delocate_lipo_patch.py says why), so uPip fell back to a source
+# build, which meson packages (numpy) refuse for two architectures. Appends the patch to
+# delocate/fuse.py once; nothing to do without delocate. Called by the build after it installs
+# universalPip, and by install_modules.sh for a distribution built before this patch.
+plat_prepare_universal_installs() { # <python folder> <major.minor>
+    local fuse_file="$1/lib/python$2/site-packages/delocate/fuse.py"
+    if [ ! -f "$fuse_file" ]; then
+        return 0
+    fi
+    local patch_file="$PLAT_FILES_DIR/darwin_delocate_lipo_patch.py"
+    if [ ! -f "$patch_file" ]; then
+        echo "  ${RED}The delocate patch is missing: $patch_file${RESET}" >&2
+        return 1
+    fi
+    local patched
+    patched="$(/usr/bin/grep -c -F 'Python-Embedding: darwin_delocate_lipo_patch' "$fuse_file")"
+    if [ -n "$patched" ] && [ "$patched" != "0" ]; then
+        return 0
+    fi
+    echo "  Patching delocate for the lipo of Xcode 27 ($fuse_file)"
+    /bin/cat "$patch_file" >> "$fuse_file"
+    local append_status=$?
+    if [ "$append_status" -ne 0 ]; then
+        echo "  ${RED}Cannot append the delocate patch to $fuse_file${RESET}" >&2
+        return 1
+    fi
+    return 0
+}
+
 # Absolute references into the distribution in installed .so and .dylib files become
 # @executable_path-relative, so the distribution stays relocatable
 plat_relocate_installed_modules() { # <python folder>
@@ -605,6 +641,47 @@ plat_relocate_installed_modules() { # <python folder>
 plat_strip_installed_modules() { # <python folder>
     echo "  From all .dylib and .so files"
     /usr/bin/find "$1" -type f \( -name "*.dylib" -o -name "*.so" \) -exec echo "  Stripping {}" \; -exec /usr/bin/strip -x {} \;
+    plat_resign_broken_signatures "$1"
+}
+
+# Relocation (install_name_tool) and strip keep the linker's own signature valid, but not one
+# made with codesign: the files of uPip's fused universal2 wheels (delocate signs them ad hoc)
+# were left with invalid signatures, which arm64 refuses to load. A file with a signature that no
+# longer verifies, in any of its architectures, is signed ad hoc again. Unsigned slices (the
+# build's own x86_64 ones) are no reason to sign, and an applet's own signing replaces all of it
+# later. Run after the last step that changes the files.
+plat_resign_broken_signatures() { # <python folder>
+    echo "  Signing again what has a broken signature"
+    local candidates
+    candidates="$(/usr/bin/find "$1" -type f \( -name "*.dylib" -o -name "*.so" \))"
+    local file archs arch has_signature verify_status sign_status broken
+    local resigned=0
+    while IFS= read -r file; do
+        [ -z "$file" ] && continue
+        archs="$(/usr/bin/lipo -archs "$file" 2>/dev/null)"
+        broken=0
+        for arch in $archs; do
+            /usr/bin/codesign --display --arch "$arch" "$file" >/dev/null 2>&1
+            has_signature=$?
+            if [ "$has_signature" -ne 0 ]; then
+                continue
+            fi
+            /usr/bin/codesign --verify --arch "$arch" "$file" >/dev/null 2>&1
+            verify_status=$?
+            if [ "$verify_status" -ne 0 ]; then
+                broken=1
+            fi
+        done
+        if [ "$broken" -eq 1 ]; then
+            /usr/bin/codesign --force --sign - "$file"
+            sign_status=$?
+            if [ "$sign_status" -ne 0 ]; then
+                fail "cannot sign $file again (codesign status $sign_status)"
+            fi
+            resigned=$((resigned + 1))
+        fi
+    done <<< "$candidates"
+    echo "  Signed again ad hoc: $resigned file(s)"
 }
 
 # An installed module's dependencies outside the distribution and the system, one per line. None

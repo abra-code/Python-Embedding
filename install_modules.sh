@@ -22,6 +22,8 @@ if ! declare -F plat_is_universal_python >/dev/null; then
 fi
 
 PYTHON_DIR=""
+# The modules pip could not install (install_modules); the script fails after its cleanup
+FAILED_MODULES=()
 MODULES=()
 
 show_help() {
@@ -86,9 +88,12 @@ install_modules() {
     echo
 
     local upip_bin="${PYTHON_DIR}/bin/uPip"
+    local pip_result
 
     if [ -x "$upip_bin" ] && [ $IS_UNIVERSAL -eq 0 ]; then
-        echo "  uPip found — installing one module at a time (no --trusted-host support)"
+        # A distribution built before the delocate patch gets it here (platform layer)
+        plat_prepare_universal_installs "$PYTHON_DIR" "$MAJOR_MINOR" || fail "cannot prepare uPip's universal2 installs"
+        echo "  uPip found - installing one module at a time (no --trusted-host support)"
 
         local mod
         for mod in "${MODULES[@]}"; do
@@ -96,26 +101,39 @@ install_modules() {
             "${PYTHON_BIN}" "$upip_bin" --install "$mod"
             local upip_result=$?
             if [ $upip_result -ne 0 ]; then
-                echo "      uPip failed (exit $upip_result) — falling back to pip with ARCHFLAGS=\"-arch x86_64 -arch arm64\""
+                echo "      uPip failed (exit $upip_result) - falling back to pip with ARCHFLAGS=\"-arch x86_64 -arch arm64\""
                 export ARCHFLAGS="-arch x86_64 -arch arm64"
                 "${PYTHON_BIN}" -m pip install --no-binary :all: --force-reinstall "$mod" \
                     --trusted-host pypi.org --trusted-host pypi.python.org --trusted-host files.pythonhosted.org
+                pip_result=$?
                 unset ARCHFLAGS
+                if [ "$pip_result" -ne 0 ]; then
+                    echo "      ${RED}pip failed too (exit $pip_result): $mod is not installed${RESET}"
+                    FAILED_MODULES+=("$mod")
+                fi
             fi
         done
     else
-        
+
         if [ $IS_UNIVERSAL -eq 0 ]; then
-            echo "  uPip not found — using regular pip"
+            echo "  uPip not found - using regular pip"
             export ARCHFLAGS="-arch x86_64 -arch arm64"
             "${PYTHON_BIN}" -m pip install --no-binary :all: --force-reinstall \
                 --trusted-host pypi.org --trusted-host pypi.python.org --trusted-host files.pythonhosted.org \
                 "${MODULES[@]}"
+            pip_result=$?
             unset ARCHFLAGS
         else
             "${PYTHON_BIN}" -m pip install --verbose \
                 --trusted-host pypi.org --trusted-host pypi.python.org --trusted-host files.pythonhosted.org \
                 "${MODULES[@]}"
+            pip_result=$?
+        fi
+        # One pip run for all: a failure says not which of them are missing (usually all are, as
+        # pip builds every wheel before it installs any)
+        if [ "$pip_result" -ne 0 ]; then
+            echo "  ${RED}pip failed (exit $pip_result): the modules are not all installed${RESET}"
+            FAILED_MODULES=("${MODULES[@]}")
         fi
     fi
 }
@@ -246,6 +264,11 @@ verify_installed_dependencies() {
 
 main() {
     install_modules
+    # Named now too: a verification below may exit before the final report
+    if [ ${#FAILED_MODULES[@]} -gt 0 ]; then
+        echo
+        echo "  ${RED}Not installed: ${FAILED_MODULES[*]} (the cleanup runs for the rest, then the script fails)${RESET}"
+    fi
 
     echo ""
     echo "==== Performing post-installation cleanup ===="
@@ -257,6 +280,13 @@ main() {
     strip_debug_symbols
     verify_universal_binaries
     verify_installed_dependencies
+
+    # After the cleanup, so what did install is still relocated, stripped and verified
+    if [ ${#FAILED_MODULES[@]} -gt 0 ]; then
+        echo
+        echo "  ${RED}FAILED: not installed: ${FAILED_MODULES[*]}${RESET}" >&2
+        exit 1
+    fi
 }
 
 main
