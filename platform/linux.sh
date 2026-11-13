@@ -73,7 +73,7 @@ plat_target_archs() { # <arch>
 # A bundled shared library's file name in the finished distribution
 plat_shared_lib_file() { # <base name>
     case "$1" in
-        libssl|libcrypto) echo "$1-pyembed.so.${OPENSSL_VERSION%%.*}" ;;
+        libssl|libcrypto) echo "$1-pyembed.so.$(plat_openssl_so_version)" ;;
         *) echo "${1}.so" ;;
     esac
 }
@@ -110,9 +110,9 @@ plat_toolchain_inputs() {
     fi
 }
 
-# Linux builds run step by step; the replay engine follows in a later phase (plan Phase 4)
+# The replay engine runs this build on Linux too (replay 3.0 builds there with Swift 6.2 or newer)
 plat_replay_supported() {
-    return 1
+    return 0
 }
 
 # --- tools ------------------------------------------------------------------------
@@ -214,6 +214,13 @@ plat_build_zstd_lib() { # <architecture> <zstd lib folder>
     run_checked /usr/bin/make -C "$2" -j"$BUILD_JOBS" libzstd.a-mt CFLAGS="-O3 -fPIC"
 }
 
+# The files plat_build_extra_dependencies makes, one per line: a replay step's outputs, and inputs
+# of configure_python
+plat_extra_dependency_outputs() {
+    local lib="${BUILD_FLAVOR_DIR}/deps-install/lib"
+    printf '%s\n' "$lib/libz.a" "$lib/libbz2.a" "$lib/libffi.a" "$lib/libsqlite3.a"
+}
+
 # zlib, bzip2, libffi and SQLite, static, into $LINUX_DEPS_INSTALL (macOS takes them from the SDK)
 plat_build_extra_dependencies() {
     LINUX_DEPS_INSTALL="${BUILD_FLAVOR_DIR}/deps-install"
@@ -296,6 +303,13 @@ plat_relocate_libpython() {
 # The shared object version of the OpenSSL being bundled: its major version since 3.0
 plat_openssl_so_version() {
     local so_version="${OPENSSL_VERSION%%.*}"
+    # A replay step is handed only the versions it reads: then the built library tells
+    # (libssl.so -> libssl.so.4)
+    if ! [[ "$so_version" =~ ^[0-9]+$ ]] && [ -L "${OPENSSL_INSTALL:-}/lib/libssl.so" ]; then
+        local target
+        target="$(/usr/bin/readlink "$OPENSSL_INSTALL/lib/libssl.so")"
+        so_version="${target##*.so.}"
+    fi
     if ! [[ "$so_version" =~ ^[0-9]+$ ]]; then
         fail "no OpenSSL version to name its libraries by: \"$OPENSSL_VERSION\""
     fi
@@ -532,4 +546,10 @@ plat_installed_module_dependencies() { # <file>
         fi
     done
     return 0
+}
+
+# OpenSSL's libraries as its own build installs them (libssl.so.N): build_openssl's outputs in
+# the replay playlist (the renamed copies exist only after post-processing)
+plat_openssl_build_lib_file() { # <libssl or libcrypto>
+    echo "$1.so.$(plat_openssl_so_version)"
 }

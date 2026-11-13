@@ -105,6 +105,11 @@ plat_build_extra_dependencies() {
     return 0
 }
 
+# Nothing built by plat_build_extra_dependencies, so no replay step for it
+plat_extra_dependency_outputs() {
+    return 0
+}
+
 # OpenSSL's make targets that install it (its configuration folder is inside the build tree)
 plat_openssl_install_targets() {
     echo "install_sw install_ssldirs"
@@ -607,4 +612,9 @@ plat_strip_installed_modules() { # <python folder>
 # their own libraries, does)
 plat_installed_module_dependencies() { # <file>
     return 0
+}
+
+# OpenSSL's libraries as its own build installs them: the same names as in the distribution
+plat_openssl_build_lib_file() { # <libssl or libcrypto>
+    plat_shared_lib_file "$1"
 }

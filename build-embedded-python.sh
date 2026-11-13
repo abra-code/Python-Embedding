@@ -1538,7 +1538,10 @@ run_task() {
         setup_lzma_module)   setup_lzma_module ;;
         configure_python)    task_configure_python ;;
         build_python)        task_build_python ;;
-        postprocess)         task_postprocess ;;
+        build_deps)          plat_build_extra_dependencies ;;
+        # prepare() sets up the system's tools in a sequential build (Linux: patchelf), which
+        # postprocess uses
+        postprocess)         plat_prepare_tools; task_postprocess ;;
         finalize)            finalize_copy ;;
         verify)              task_verify ;;
         *) fail "unknown --task: $TASK" ;;
@@ -1611,6 +1614,17 @@ set_task_arguments() {
     case "$task" in
         finalize|verify)
             TASK_ARGS+=("--output=$FINAL_DIR") ;;
+    esac
+
+    # The glibc floor (Linux; unset on macOS, whose steps stay as they were): checked when the
+    # tools are prepared (postprocess) and against every binary (verify). An empty one is handed on
+    # too, so the step rejects it as the sequential build does instead of taking the default
+    case "$task" in
+        postprocess|verify)
+            if [ -n "${GLIBC_FLOOR+set}" ]; then
+                TASK_ARGS+=("--glibc-floor=$GLIBC_FLOOR")
+            fi
+            ;;
     esac
 }
 
@@ -1692,8 +1706,8 @@ generate_playlist() {
     local py_makefile="$PYTHON_SRC/Makefile"
     local setup_local="$PYTHON_SRC/Modules/Setup.local"
     local ossl_configure="$OPENSSL_SRC/Configure"
-    local libssl="$OPENSSL_INSTALL/lib/$(plat_shared_lib_file libssl)"
-    local libcrypto="$OPENSSL_INSTALL/lib/$(plat_shared_lib_file libcrypto)"
+    local libssl="$OPENSSL_INSTALL/lib/$(plat_openssl_build_lib_file libssl)"
+    local libcrypto="$OPENSSL_INSTALL/lib/$(plat_openssl_build_lib_file libcrypto)"
     local xz_configure="$XZ_SRC/configure"
     local liblzma="$XZ_INSTALL/lib/liblzma.a"
     local zstd_tarball zstd_makefile libzstd
@@ -1749,6 +1763,22 @@ generate_playlist() {
             --outputs "$libzstd"
 
         configure_inputs+=("$libzstd")
+    fi
+
+    # The libraries the system builds itself (Linux: zlib, bzip2, libffi, SQLite; none on macOS)
+    local -a extra_outputs=()
+    local extra_output
+    while IFS= read -r extra_output; do
+        [ -n "$extra_output" ] && extra_outputs+=("$extra_output")
+    done <<< "$(plat_extra_dependency_outputs)"
+    if [ ${#extra_outputs[@]} -gt 0 ]; then
+        local -a deps_inputs=()
+        if [ ${#toolchain[@]} -gt 0 ]; then
+            deps_inputs=(--inputs "${toolchain[@]}")
+        fi
+        add_execute_step build_deps ${deps_inputs[@]+"${deps_inputs[@]}"} \
+            --outputs "${extra_outputs[@]}"
+        configure_inputs+=("${extra_outputs[@]}")
     fi
 
     add_execute_step configure_python \
