@@ -55,6 +55,25 @@ plat_default_arch() {
     plat_machine_arch
 }
 
+# The architecture a distribution is checked against (verify_distribution.sh): this machine's, as
+# plat_verify_binaries compares every ELF file with it
+plat_distribution_arch() { # <python folder>
+    plat_machine_arch
+}
+
+# The tools and settings the checks of verify_lib.sh rely on (verify_distribution.sh; the build
+# checks them in plat_prepare_tools): without file, readelf or objdump every ELF check skips every
+# file and passes, and a floor that is not a version can sort above every glibc version
+plat_check_verify_tools() {
+    local tool
+    for tool in /usr/bin/file /usr/bin/readelf /usr/bin/objdump; do
+        [ -x "$tool" ] || fail "$tool is missing (packages file, binutils); the checks need it"
+    done
+    if ! [[ "$GLIBC_FLOOR" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+        fail "GLIBC_FLOOR must be a version such as 2.41, not \"$GLIBC_FLOOR\""
+    fi
+}
+
 plat_validate_arch() { # <arch>
     local machine
     machine="$(plat_machine_arch)"

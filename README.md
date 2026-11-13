@@ -21,11 +21,13 @@ On Linux (glibc; aarch64 or x86_64, the build machine's architecture) the same c
   - certificates come from the system: OpenSSL looks in `/etc/ssl`, and where there is no `/etc/ssl/cert.pem` a start-up hook (`_pyembed_ca.start`, and `_pyembed_ca.pth` for Python before 3.15) points `SSL_CERT_FILE` at the system's bundle (Debian, Ubuntu, Fedora, RHEL and others)
   - `install_modules.sh` works on Linux too: pip installs into the distribution, and the run fails when an installed extension module needs a library that is neither in the distribution (a wheel's own, found through its run path) nor on the system (glibc and the libraries the manylinux policy lets wheels assume)
   - the thinning tools below work on Linux too: `thin_python_distribution.sh` removes the renamed OpenSSL (and the certificate hook with `ssl`), and closure thinning keeps start-up modules and a wheel's `<package>.libs` folder
-  - `--use-replay` is macOS only for now
+  - `--use-replay` works on Linux too (replay 3.0 builds there with Swift 6.2 or newer)
   
 Additional scripts:  
   - `install_modules.sh`: Installs additional Python modules into a relocatable Python distribution  
     Usage: `./install_modules.sh --python-dir=/path/to/Python-3.x.x-universal module1 module2`
+  - `verify_distribution.sh`: Runs the build's own checks on any copy of a distribution - after `install_modules.sh`, or the Python inside an app bundle: binaries universal (macOS) or for this machine under the glibc floor (Linux), dependencies only in the distribution or the system, no references into a build folder (`--build-root=DIR`), the sanity tests and the required extension modules (`--require=_lzma` and so on; `--no-tests` for a thinned copy, which lacks modules the tests import)
+    Usage: `./verify_distribution.sh /path/to/Python [--require=MODULE]... [--build-root=DIR] [--no-tests]`
   - `thin_python_distribution.sh`: Removes optional components to reduce distribution size
     Usage: `./thin_python_distribution.sh [--arch arm64|x86_64] /path/to/Python [component1 component2 ...]`  
     Components: ssl, hashlib, sqlite3, curses, xml, dbm, decimal, ctypes, multiprocessing, unittest, pip, pyc, etc.

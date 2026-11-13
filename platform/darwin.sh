@@ -27,6 +27,35 @@ plat_default_arch() {
     echo "universal"
 }
 
+# The architecture of a finished distribution, as --arch names it (verify_distribution.sh):
+# universal when its interpreter holds both, else the one it holds; nothing when it has none
+plat_distribution_arch() { # <python folder>
+    local archs
+    archs="$(/usr/bin/lipo -archs "$1/bin/python3" 2>/dev/null)"
+    # Each name matched on its own: "x86_64 arm64" shares one space between the two, so a single
+    # pattern of " x86_64 " then " arm64 " never matches it
+    local has_arm64=false has_x86_64=false
+    case " $archs " in *" arm64 "*) has_arm64=true ;; esac
+    case " $archs " in *" x86_64 "*) has_x86_64=true ;; esac
+    if $has_arm64 && $has_x86_64; then
+        echo "universal"
+    elif $has_arm64; then
+        echo "arm64"
+    elif $has_x86_64; then
+        echo "x86_64"
+    fi
+}
+
+# The tools the checks of verify_lib.sh rely on (verify_distribution.sh): without the command line
+# tools /usr/bin/otool is a stub that prints nothing, and every dependency check passes
+plat_check_verify_tools() {
+    /usr/bin/otool -h /usr/bin/true > /dev/null 2>&1
+    local status=$?
+    if [ "$status" -ne 0 ]; then
+        fail "/usr/bin/otool does not run (install the Xcode command line tools); the checks need it"
+    fi
+}
+
 plat_validate_arch() { # <arch>
     case "$1" in
         universal|arm64|x86_64) ;;

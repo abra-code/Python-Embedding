@@ -153,6 +153,12 @@ fi
 if [ -z "$ARCH" ] && ! $ARCH_GIVEN; then
     ARCH="$(plat_default_arch)"
 fi
+# The checks of the finished distribution, shared with verify_distribution.sh
+source "$SCRIPT_DIR/verify_lib.sh"
+if ! declare -F verify_required_modules >/dev/null; then
+    echo "${RED}FATAL: cannot load the verification checks: $SCRIPT_DIR/verify_lib.sh${RESET}" >&2
+    exit 1
+fi
 
 # Invocation directory. Playlist steps run as separate processes with no control
 # over their working directory, so they are handed the anchor explicitly and
@@ -1187,67 +1193,6 @@ scrub_build_paths() {
     fi
 }
 
-verify_universal_binaries() {
-    plat_verify_binaries
-}
-
-# Every binary depends only on the distribution itself and the system's own libraries
-# (plat_external_dependencies says what is outside both). A dependency elsewhere loads on the
-# build machine and nowhere else: _zstd linked Homebrew's libzstd that way, unnoticed, because
-# verify_no_build_paths looks only for paths into the build tree.
-verify_external_dependencies() {
-    echo
-    echo "==== Verifying binaries depend only on the distribution and the system ===="
-    echo
-
-    local offenders=0 binary outside
-    local candidates
-    candidates=$(/usr/bin/find "$FINAL_DIR" -type f \( -name '*.dylib' -o -name '*.so' -o -name '*.so.*' -o -perm -u+x \))
-    while IFS= read -r binary; do
-        [ -z "$binary" ] && continue
-        outside=$(plat_external_dependencies "$binary")
-        if [ -n "$outside" ]; then
-            echo "  ${RED}FAIL${RESET}: ${binary#"$FINAL_DIR"/} depends on:"
-            echo "$outside" | /usr/bin/sed 's|^|    |'
-            offenders=$((offenders + 1))
-        fi
-    done <<< "$candidates"
-
-    if [ "$offenders" -gt 0 ]; then
-        fail "$offenders binary/binaries depend on libraries outside the distribution and the system"
-    fi
-    echo "  ${GREEN}OK: every dependency is in the distribution or the system${RESET}"
-}
-
-# The extension modules a distribution must have: a module whose library configure did not find is
-# left out with a single line in make's output (or falls back to pure Python, as _decimal did), so
-# the build fails here instead
-verify_required_modules() {
-    echo
-    echo "==== Verifying the required extension modules import ===="
-    echo
-
-    local modules="_ssl _hashlib _ctypes _sqlite3 _bz2 zlib _decimal pyexpat _elementtree _uuid"
-    if [ "$XZ_VERSION" != "none" ]; then
-        modules="$modules _lzma"
-    fi
-    if zstd_wanted; then
-        modules="$modules _zstd"
-    fi
-
-    local python_bin="$FINAL_DIR/bin/python3"
-    local missing="" module
-    for module in $modules; do
-        # -I: neither PYTHONPATH nor the current folder (a source tree's Modules/_decimal folder
-        # imports as a namespace package) can stand in for a missing module
-        "$python_bin" -I -c "import $module" > /dev/null 2>&1 || missing="$missing $module"
-    done
-    if [ -n "$missing" ]; then
-        fail "required extension modules do not import:$missing"
-    fi
-    echo "  ${GREEN}OK:${RESET} $modules"
-}
-
 calc_size() {
     local dir="$1"
     if [ -d "$dir" ]; then
@@ -1299,54 +1244,6 @@ rename_build_artifacts() {
         /bin/rm -rf "${BUILD_FLAVOR_DIR}.last"
     fi
     /bin/mv -v "$BUILD_FLAVOR_DIR" "${BUILD_FLAVOR_DIR}.last"
-}
-
-verify_python_symlinks() {
-    echo
-    echo "==== Verifying python3 symlink ===="
-    echo
-
-    local python3_link="$FINAL_DIR/bin/python3"
-
-    if [ ! -e "$python3_link" ]; then
-        echo "  ${RED}FATAL: python3 symlink not found at $python3_link${RESET}"
-        echo "  Contents of $FINAL_DIR/bin/:"
-        /bin/ls -la "$FINAL_DIR/bin/" 2>/dev/null || echo "  (bin/ directory not found)"
-        exit 1
-    fi
-
-    if [ ! -x "$python3_link" ]; then
-        echo "  ${RED}FATAL: $python3_link exists but is not executable${RESET}"
-        exit 1
-    fi
-
-    echo "  ${GREEN}OK: python3 found at $python3_link${RESET}"
-    /bin/ls -la "$python3_link"
-}
-
-run_tests() {
-    echo
-    echo "==== Running basic sanity tests on the built Python ===="
-    echo
-
-    local test_script="${SCRIPT_DIR}/test_custom_python.py"
-    local python_bin="$FINAL_DIR/bin/python3"
-
-    if [ ! -f "$test_script" ]; then
-        echo "Warning: Test script not found at $test_script - skipping tests"
-        return 0
-    fi
-
-    echo "  Executing: $python_bin $test_script"
-    "$python_bin" "$test_script"
-    local test_exit=$?
-    if [ $test_exit -ne 0 ]; then
-        echo
-        echo "  ${RED}FATAL: sanity tests failed - see output above${RESET}"
-        exit 1
-    fi
-
-    plat_run_tests_extra "$python_bin" "$test_script"
 }
 
 print_summary() {
@@ -1434,47 +1331,17 @@ task_postprocess() {
     write_stamp postprocess
 }
 
-# Assert that nothing in the finished distribution still points into the build
-# tree.
-#
-# The sequential build gets this check for free, and only by accident: it moves
-# the install tree out and renames the build directory, so a load command still
-# holding a build-time absolute path simply fails to resolve and the sanity
-# tests fall over. The replay build cannot do either - both moves would consume
-# the outputs the expensive steps declared, forcing a full rebuild every run -
-# so those paths stay valid on this machine. The tests would then pass on a
-# distribution that loads nowhere else, and the failure would surface only after
-# it was bundled into an app. So the property is checked directly rather than
-# inferred from the tree having moved.
-verify_no_build_paths() {
-    echo
-    echo "==== Verifying no references into the build tree remain ===="
-    echo
-
-    local offenders=0 binary refs
-    local candidates
-    candidates=$(/usr/bin/find "$FINAL_DIR" -type f \( -name '*.dylib' -o -name '*.so' -o -name '*.so.*' -o -perm -u+x \))
-
-    while IFS= read -r binary; do
-        [ -z "$binary" ] && continue
-        refs=$(plat_build_tree_references "$binary" "$BUILD_ROOT")
-        if [ -n "$refs" ]; then
-            echo "  ${RED}FAIL${RESET}: $binary still references the build tree:"
-            echo "$refs"
-            offenders=$((offenders + 1))
-        fi
-    done <<< "$candidates"
-
-    if [ "$offenders" -gt 0 ]; then
-        fail "$offenders binary/binaries still reference $BUILD_ROOT - the distribution is not relocatable"
-    fi
-
-    echo "  ${GREEN}OK: no load command points into $BUILD_ROOT${RESET}"
-}
-
 # Declares no outputs, so replay never caches it: the checks and the test suite
 # run on every invocation, which is what you want from a verification phase.
 task_verify() {
+    # The required modules: the base set, and _lzma and _zstd when this build makes them
+    VERIFY_REQUIRED_MODULES="$VERIFY_BASE_MODULES"
+    if [ "$XZ_VERSION" != "none" ]; then
+        VERIFY_REQUIRED_MODULES="$VERIFY_REQUIRED_MODULES _lzma"
+    fi
+    if zstd_wanted; then
+        VERIFY_REQUIRED_MODULES="$VERIFY_REQUIRED_MODULES _zstd"
+    fi
     verify_universal_binaries
     verify_external_dependencies
     verify_python_symlinks
@@ -1995,13 +1862,8 @@ main() {
     scrub_build_paths
     finalize
     rename_build_artifacts
-    verify_universal_binaries
-    verify_external_dependencies
-    verify_python_symlinks
-    verify_no_build_paths
-    run_tests
-    verify_required_modules
-    print_summary
+    # The same checks as replay's verify step, which also sets the required modules
+    task_verify
 }
 
 if [ -n "$TASK" ]; then
