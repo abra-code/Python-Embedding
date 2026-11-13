@@ -310,6 +310,15 @@ plat_python_environment_flag() {
     return 0
 }
 
+# Library search folders for Python's configure and build: the static dependencies' lib folder
+# (only .a files there). Configure's SQLite feature checks link "-lsqlite3" besides
+# LIBSQLITE3_LIBS; without this they found only a build machine's libsqlite3-dev, and on a machine
+# without it every check failed and _sqlite3 was left out (an x86_64 build in a clean Debian 13
+# container, 2026-11-12).
+plat_python_ldflags() {
+    echo "-L${BUILD_FLAVOR_DIR}/deps-install/lib"
+}
+
 PLAT_PYTHON_CONFIGURE_FLAGS=()
 plat_python_configure_arch_flags() {
     local d="${BUILD_FLAVOR_DIR}/deps-install"

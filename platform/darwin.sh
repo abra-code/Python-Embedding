@@ -246,6 +246,11 @@ plat_python_environment_flag() {
     echo "MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET}"
 }
 
+# No extra library search folders on macOS: zlib, bzip2, libffi and SQLite come from the SDK
+plat_python_ldflags() {
+    return 0
+}
+
 PLAT_PYTHON_CONFIGURE_FLAGS=()
 plat_python_configure_arch_flags() {
     PLAT_PYTHON_CONFIGURE_FLAGS=()
