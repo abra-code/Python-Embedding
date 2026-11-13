@@ -901,12 +901,23 @@ configure_python() {
         flags+=("$environment_flag")
     fi
 
+    local ldflags=""
     if [ "$XZ_VERSION" != "none" ]; then
         # Point Python's configure at the static liblzma headers/lib so it can
         # find lzma.h. Since only liblzma.a exists (--disable-shared), the linker
         # will always pick the static archive.
         flags+=(CPPFLAGS="-I${XZ_INSTALL}/include")
-        flags+=(LDFLAGS="-L${XZ_INSTALL}/lib")
+        ldflags="-L${XZ_INSTALL}/lib"
+    fi
+    # The system's own library search folders (Linux: the static dependencies' lib folder, so
+    # configure's feature checks, which link "-lsqlite3", find our SQLite rather than needing the
+    # build machine's libsqlite3-dev). One LDFLAGS: configure takes the last one given.
+    local platform_ldflags="$(plat_python_ldflags)"
+    if [ -n "$platform_ldflags" ]; then
+        ldflags="${ldflags:+$ldflags }$platform_ldflags"
+    fi
+    if [ -n "$ldflags" ]; then
+        flags+=(LDFLAGS="$ldflags")
     fi
 
     plat_python_configure_arch_flags
