@@ -54,6 +54,10 @@ Options:
   --glibc-floor=VERSION       Linux: the newest glibc a binary may need (default 2.41, Debian 13);
                               the build fails above it. Also the GLIBC_FLOOR variable. macOS ignores it
   --output=path/to/final/dir  Optional path to final directory to place built products
+  --offline           Build only from build/downloads: fail instead of fetching, and skip the
+                      sanity test's HTTPS fetch. Needs explicit versions (no "auto"). Linux only
+                      (the macOS build installs certifi and universalPip from PyPI). Also the
+                      PYEMBED_OFFLINE=1 variable, which replay's steps inherit.
   --help              Show this help message
 
 Replay build engine (optional, off by default):
@@ -98,6 +102,7 @@ while [[ $# -gt 0 ]]; do
         --lzma-version) shift; XZ_VERSION="$1" ;;
         --zstd-version=*) ZSTD_VERSION="${1#*=}" ;;
         --zstd-version) shift; ZSTD_VERSION="$1" ;;
+        --offline) export PYEMBED_OFFLINE=1 ;;
         --glibc-floor=*) GLIBC_FLOOR="${1#*=}" ;;
         --glibc-floor) shift; GLIBC_FLOOR="$1" ;;
         --output=*) FINAL_DIR="${1#*=}" ;;
@@ -288,6 +293,7 @@ prepare() {
     echo
 
     validate_arch
+    check_offline
 
     # Auto-detect Python version if needed
     if [[ "$VERSION" == "auto" ]]; then
@@ -318,6 +324,24 @@ prepare() {
 # each half on its own. The sequential build calls the two in a row and behaves
 # exactly as the single function did.
 
+# --offline: refused where the build needs the network anyway (the platform says), and needs every
+# version given, as detecting the latest one asks the network
+check_offline() {
+    if [ "${PYEMBED_OFFLINE:-}" != "1" ]; then
+        return 0
+    fi
+    plat_supports_offline || fail "--offline is not supported on this system: $(plat_offline_limitation)"
+    local unresolved=""
+    [ "$VERSION" = "auto" ] && unresolved="$unresolved --version"
+    [ "$OPENSSL_VERSION" = "auto" ] && unresolved="$unresolved --openssl-version"
+    [ "$XZ_VERSION" = "auto" ] && unresolved="$unresolved --lzma-version"
+    [ "$ZSTD_VERSION" = "auto" ] && unresolved="$unresolved --zstd-version (none for Python before 3.14)"
+    if [ -n "$unresolved" ]; then
+        fail "--offline needs explicit versions, not auto:$unresolved"
+    fi
+    echo "  Offline: building from build/downloads only"
+}
+
 # Download to a scratch name and rename only after the transfer succeeded.
 # curl leaves a partial file behind when a connection drops mid-transfer (a
 # clean 404 it removes, a dropped socket it does not), and every fetch here
@@ -329,6 +353,12 @@ download_to() {
     local url="$1" dest="$2"
     shift 2
     local partial="${dest}.partial"
+
+    # --offline: every download comes through here, so one refusal covers them all
+    if [ "${PYEMBED_OFFLINE:-}" = "1" ]; then
+        echo "  ${RED}--offline: ${dest##*/} is not in ${dest%/*}; copy it there (from $url)${RESET}" >&2
+        return 1
+    fi
 
     /bin/rm -f "$partial"
     if ! /usr/bin/curl -L --fail --show-error "$@" -o "$partial" "$url"; then
@@ -426,6 +456,10 @@ enforce_openssl_version_constraint() {
     if [ "$python_minor" -lt 15 ] && [ "$openssl_major" -ge 4 ]; then
         echo "  ${RED}WARNING: OpenSSL ${OPENSSL_VERSION} is not compatible with Python ${VERSION}.${RESET}"
         echo "  Python < 3.15 requires OpenSSL 3.x (OpenSSL 4.x support is expected in Python 3.15+)."
+        # Finding the latest 3.6.x asks the network
+        if [ "${PYEMBED_OFFLINE:-}" = "1" ]; then
+            fail "--offline: give an OpenSSL 3.x version (--openssl-version) for Python ${VERSION}"
+        fi
         echo "  Capping OpenSSL to the latest 3.6.x series..."
         detect_latest_openssl_36x
         echo
@@ -1764,6 +1798,7 @@ build_with_replay() {
 
     validate_arch
     plat_replay_supported || fail "--use-replay is not supported on this system yet; build without it"
+    check_offline
     resolve_versions
     check_paths_for_variable_syntax
 
@@ -1787,11 +1822,18 @@ build_with_replay() {
     local bootstrap="${SCRIPT_DIR}/replay_bootstrap.sh"
     [ -x "$bootstrap" ] || fail "replay_bootstrap.sh not found or not executable: $bootstrap"
 
+    # --offline: only a replay already there (installed, bootstrapped earlier, or REPLAY_BIN),
+    # never a release download or a clone
+    local bootstrap_method="$REPLAY_BOOTSTRAP_METHOD"
+    if [ "${PYEMBED_OFFLINE:-}" = "1" ]; then
+        bootstrap_method="path"
+    fi
+
     local replay_bin
     replay_bin=$("$bootstrap" \
         --min-version="$REPLAY_MIN_VERSION" \
         --tools-dir="$tools_dir" \
-        --method="$REPLAY_BOOTSTRAP_METHOD") || fail "could not obtain replay >= $REPLAY_MIN_VERSION"
+        --method="$bootstrap_method") || fail "could not obtain replay >= $REPLAY_MIN_VERSION"
 
     echo
     echo "==== Generating playlist ===="

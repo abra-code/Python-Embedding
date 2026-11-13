@@ -22,6 +22,7 @@ On Linux (glibc; aarch64 or x86_64, the build machine's architecture) the same c
   - `install_modules.sh` works on Linux too: pip installs into the distribution, and the run fails when an installed extension module needs a library that is neither in the distribution (a wheel's own, found through its run path) nor on the system (glibc and the libraries the manylinux policy lets wheels assume)
   - the thinning tools below work on Linux too: `thin_python_distribution.sh` removes the renamed OpenSSL (and the certificate hook with `ssl`), and closure thinning keeps start-up modules and a wheel's `<package>.libs` folder
   - `--use-replay` works on Linux too (replay 3.0 builds there with Swift 6.2 or newer)
+  - `--offline` builds only from `build/downloads` (fill it on a machine with network, then copy it over), with every version given; it fails naming any missing tarball, and skips the sanity test's HTTPS fetch. Linux only: the macOS build installs certifi and universalPip from PyPI
   
 Additional scripts:  
   - `install_modules.sh`: Installs additional Python modules into a relocatable Python distribution  

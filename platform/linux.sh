@@ -24,6 +24,14 @@ plat_uses_glibc_floor() {
     return 0
 }
 
+# True: the Linux build fetches only tarballs (build/downloads), and installs nothing from PyPI
+plat_supports_offline() {
+    return 0
+}
+plat_offline_limitation() {
+    echo ""
+}
+
 # The bundled OpenSSL is renamed (libssl-pyembed.so.N, libcrypto-pyembed.so.N, with matching shared
 # object names), so a system libssl.so.N loaded first by anything in the process cannot take its
 # place. N is the shared object version, OpenSSL's major version since 3.0 (libssl.so.3, libssl.so.4).

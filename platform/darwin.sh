@@ -21,6 +21,14 @@ plat_uses_glibc_floor() {
     return 1
 }
 
+# False: the macOS build installs certifi (and universalPip for universal builds) from PyPI
+plat_supports_offline() {
+    return 1
+}
+plat_offline_limitation() {
+    echo "the macOS build installs certifi and universalPip from PyPI"
+}
+
 # --- architectures ----------------------------------------------------------
 
 plat_default_arch() {

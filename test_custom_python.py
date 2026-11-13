@@ -122,6 +122,11 @@ def test_ssl_https():
     # PYEMBED_TEST_HTTPS_URL for a machine that cannot reach www.python.org (a build box that
     # reaches only GitHub, for example)
     url = os.environ.get("PYEMBED_TEST_HTTPS_URL", "https://www.python.org")
+    # PYEMBED_OFFLINE=1 (build-embedded-python.sh --offline): no network; the context above is
+    # still made, so the certificate store loads
+    if os.environ.get("PYEMBED_OFFLINE") == "1":
+        print("HTTPS fetch skipped (offline)")
+        return
     with urllib.request.urlopen(url, context=ctx, timeout=10) as r:
         data = r.read(100)
         print(f"HTTPS OK (status {r.status}, received {len(data)} bytes)")
