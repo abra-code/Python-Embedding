@@ -684,11 +684,13 @@ plat_resign_broken_signatures() { # <python folder>
     echo "  Signed again ad hoc: $resigned file(s)"
 }
 
-# An installed module's dependencies outside the distribution and the system, one per line. None
-# checked on macOS yet (install_modules.sh never checked them there; Linux, where wheels bring
-# their own libraries, does)
+# An installed module's dependencies outside the distribution and the system, one per line: the
+# same rule as the build's own files (plat_external_dependencies). A wheel's own libraries are
+# found through @loader_path (delocate's .dylibs folders) and pass; a module built from source
+# against a library elsewhere (Homebrew's /opt/homebrew/lib) does not, as it would not load on a
+# Mac without that library.
 plat_installed_module_dependencies() { # <file>
-    return 0
+    plat_external_dependencies "$1"
 }
 
 # OpenSSL's libraries as its own build installs them: the same names as in the distribution

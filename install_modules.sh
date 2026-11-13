@@ -238,7 +238,8 @@ verify_universal_binaries() {
 }
 
 # Every installed extension module's libraries are in the distribution or the system (on Linux: a
-# wheel's own libraries through its run path); not checked on macOS yet
+# wheel's own libraries through its run path; on macOS a name through @loader_path, @rpath or
+# @executable_path passes, unresolved)
 verify_installed_dependencies() {
     echo
     echo "==== Verifying installed modules depend only on the distribution and the system ===="
