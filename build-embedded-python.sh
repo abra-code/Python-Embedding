@@ -1553,9 +1553,9 @@ add_execute_step() {
     inputs+=("$SCRIPT_PATH")
     # And so is the platform layer it sources: an edit to platform/darwin.sh alone (a configure
     # target, a strip option) changes what a step does without changing this script, and so are
-    # the files it copies or appends into the distribution (platform/*.py)
+    # the files it copies or appends into the distribution (platform/*.py), and its awk programs
     local platform_file
-    for platform_file in "$SCRIPT_DIR"/platform/*.sh "$SCRIPT_DIR"/platform/*.py; do
+    for platform_file in "$SCRIPT_DIR"/platform/*.sh "$SCRIPT_DIR"/platform/*.py "$SCRIPT_DIR"/platform/*.awk; do
         [ -f "$platform_file" ] && inputs+=("$platform_file")
     done
 

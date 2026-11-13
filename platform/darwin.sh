@@ -9,7 +9,7 @@
 # XZ_SRC, BUILD_ROOT, FINAL_DIR, RED, GREEN, RESET. Helpers called: run_checked, fail.
 
 # This layer's folder (platform.sh unsets its own variable once loaded): the delocate patch
-# (darwin_delocate_lipo_patch.py) is read from here
+# (darwin_delocate_lipo_patch.py) and the run path reader (darwin_lc_rpaths.awk) are read from here
 PLAT_FILES_DIR="$_plat_dir"
 
 # The macOS release the distribution runs on, at least
@@ -541,20 +541,43 @@ plat_build_tree_references() { # <file> <build root>
 # Prints the dependencies of <file> that are neither in the distribution (@executable_path,
 # @loader_path, @rpath) nor the system's (/usr/lib, /System), one per line; nothing for a file that
 # is not Mach-O, or one whose dependencies are all fine. The file's own install name (the first
-# entry of a library) names itself and is skipped.
+# entry of a library) names itself and is skipped. An @rpath dependency is judged by the file's
+# run paths: each one outside the distribution and the system is printed as "LC_RPATH <path>".
 plat_external_dependencies() { # <file>
     /usr/bin/file "$1" 2>/dev/null | /usr/bin/grep -q 'Mach-O' || return 0
     local own_id=""
     own_id=$(/usr/bin/otool -D "$1" 2>/dev/null | /usr/bin/sed -n '2p')
-    /usr/bin/otool -L "$1" 2>/dev/null \
+    local dependencies=$(/usr/bin/otool -L "$1" 2>/dev/null \
         | /usr/bin/grep -E '^[[:space:]]' \
         | /usr/bin/awk '{print $1}' \
+        | /usr/bin/sort -u)
+    local dependency
+    local rpath_dependencies=0
+    while IFS= read -r dependency; do
+        [ -z "$dependency" ] && continue
+        [ -n "$own_id" ] && [ "$dependency" = "$own_id" ] && continue
+        case "$dependency" in
+            @rpath/*) rpath_dependencies=$((rpath_dependencies + 1)) ;;
+            @executable_path/*|@loader_path/*|/usr/lib/*|/System/*) ;;
+            *) echo "$dependency" ;;
+        esac
+    done <<< "$dependencies"
+    # An @rpath dependency is only as good as the run paths it is looked up in: an absolute one
+    # outside the system (a build machine's /opt/homebrew/opt/zstd/lib) loads there and nowhere
+    # else. Run paths relative to the file (@loader_path, @executable_path) stay inside the
+    # distribution. Only for a file that has @rpath dependencies: a run path nothing is looked up
+    # in is never used (Pillow's wheels carry their CI machine's, /Users/runner/work/...). Each
+    # LC_RPATH's "path" line, in every architecture slice.
+    if [ "$rpath_dependencies" -eq 0 ]; then
+        return 0
+    fi
+    /usr/bin/otool -l "$1" 2>/dev/null \
+        | /usr/bin/awk -f "$PLAT_FILES_DIR/darwin_lc_rpaths.awk" \
         | /usr/bin/sort -u \
-        | while IFS= read -r dependency; do
-            [ -n "$own_id" ] && [ "$dependency" = "$own_id" ] && continue
-            case "$dependency" in
-                @executable_path/*|@loader_path/*|@rpath/*|/usr/lib/*|/System/*) ;;
-                *) echo "$dependency" ;;
+        | while IFS= read -r run_path; do
+            case "$run_path" in
+                @executable_path|@executable_path/*|@loader_path|@loader_path/*|/usr/lib|/usr/lib/*|/System|/System/*) ;;
+                *) echo "LC_RPATH $run_path" ;;
             esac
         done
     return 0
