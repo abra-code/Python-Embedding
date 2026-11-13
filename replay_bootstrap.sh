@@ -163,8 +163,7 @@ find_existing_replay() {
     fi
 
     # A system-wide or user install.
-    local on_path
-    on_path=$(command -v replay 2>/dev/null)
+    local on_path=$(command -v replay 2>/dev/null)
     if [ -n "$on_path" ]; then
         accept_if_good_enough "$on_path" "on PATH" && return 0
     fi
@@ -190,8 +189,7 @@ verify_pkg_signature() {
         return 1
     fi
 
-    local signer
-    signer=$(printf '%s\n' "$output" | /usr/bin/grep -m1 'Developer ID Installer' | /usr/bin/sed 's/^ *[0-9]*\. *//')
+    local signer=$(printf '%s\n' "$output" | /usr/bin/grep -m1 'Developer ID Installer' | /usr/bin/sed 's/^ *[0-9]*\. *//')
     if [ -n "$signer" ]; then
         log "  Signature OK: $signer"
     else
@@ -239,8 +237,7 @@ extract_pkg_payload() {
         log "  Could not decode payload: $payload"
     done <<< "$payloads"
 
-    local found
-    found=$(/usr/bin/find "$unpacked" -type f -name replay | /usr/bin/head -1)
+    local found=$(/usr/bin/find "$unpacked" -type f -name replay | /usr/bin/head -1)
     if [ -z "$found" ]; then
         log "  Package payload did not contain a 'replay' binary"
         return 1
@@ -253,8 +250,7 @@ bootstrap_from_pkg() {
     log "  Looking up the latest replay release..."
 
     local url=""
-    local api_json
-    api_json=$(/usr/bin/curl -sL --fail --max-time 30 "$RELEASES_API" 2>/dev/null || echo "")
+    local api_json=$(/usr/bin/curl -sL --fail --max-time 30 "$RELEASES_API" 2>/dev/null || echo "")
     if [ -n "$api_json" ]; then
         # Anchored to the release-asset path rather than matching any ".pkg"
         # URL in the response, so a field that happens to precede "assets" and
@@ -268,10 +264,8 @@ bootstrap_from_pkg() {
     # the fallback that keeps an unauthenticated machine working.
     if [ -z "$url" ]; then
         log "  Release API unavailable - scraping the releases page"
-        local page
-        page=$(/usr/bin/curl -sL --fail --max-time 30 "$RELEASES_PAGE" 2>/dev/null || echo "")
-        local rel
-        rel=$(echo "$page" | /usr/bin/grep -oE "/${RELEASE_ASSET_PATH}/[^\"]*\.pkg" | /usr/bin/head -1)
+        local page=$(/usr/bin/curl -sL --fail --max-time 30 "$RELEASES_PAGE" 2>/dev/null || echo "")
+        local rel=$(echo "$page" | /usr/bin/grep -oE "/${RELEASE_ASSET_PATH}/[^\"]*\.pkg" | /usr/bin/head -1)
         [ -n "$rel" ] && url="https://github.com${rel}"
     fi
 
@@ -300,8 +294,7 @@ bootstrap_from_pkg() {
     verify_pkg_signature "$pkg" || { /bin/rm -rf "$tmp"; return 1; }
 
     log "  Expanding the package payload (nothing is installed system-wide)"
-    local binary
-    binary=$(extract_pkg_payload "$pkg" "$tmp")
+    local binary=$(extract_pkg_payload "$pkg" "$tmp")
     if [ -z "$binary" ]; then
         /bin/rm -rf "$tmp"
         return 1

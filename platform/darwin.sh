@@ -38,8 +38,7 @@ plat_default_arch() {
 # The architecture of a finished distribution, as --arch names it (verify_distribution.sh):
 # universal when its interpreter holds both, else the one it holds; nothing when it has none
 plat_distribution_arch() { # <python folder>
-    local archs
-    archs="$(/usr/bin/lipo -archs "$1/bin/python3" 2>/dev/null)"
+    local archs="$(/usr/bin/lipo -archs "$1/bin/python3" 2>/dev/null)"
     # Each name matched on its own: "x86_64 arm64" shares one space between the two, so a single
     # pattern of " x86_64 " then " arm64 " never matches it
     local has_arm64=false has_x86_64=false
@@ -128,8 +127,7 @@ plat_toolchain_inputs() {
     # The real compiler behind /usr/bin/clang, which is only a stub that does
     # not change when Xcode does. Declaring it makes a toolchain upgrade
     # invalidate everything compiled with the previous one.
-    local clang_path
-    clang_path=$(/usr/bin/xcrun --find clang 2>/dev/null)
+    local clang_path=$(/usr/bin/xcrun --find clang 2>/dev/null)
     if [ -n "$clang_path" ] && [ -f "$clang_path" ]; then
         echo "$clang_path"
     fi
@@ -259,8 +257,7 @@ plat_python_configure_arch_flags() {
         echo "Configuring Python for universal2"
     else
         # Detect the build machine architecture
-        local build_arch
-        build_arch=$(/usr/bin/uname -m)
+        local build_arch=$(/usr/bin/uname -m)
 
         if [ "$build_arch" != "$ARCH" ]; then
             echo "Building single $ARCH architecture on $build_arch machine is not supported. Build 'universal' instead"
@@ -304,8 +301,7 @@ plat_install_openssl_libs() {
     run_checked /usr/bin/install_name_tool -id "@executable_path/../lib/libcrypto.dylib" libcrypto.dylib
 
     echo "  Fixing all libcrypto references in libssl.dylib"
-    local crypto_refs
-    crypto_refs=$( /usr/bin/otool -L libssl.dylib | /usr/bin/awk '/libcrypto/ {print $1}' )
+    local crypto_refs=$( /usr/bin/otool -L libssl.dylib | /usr/bin/awk '/libcrypto/ {print $1}' )
 
     if [ -n "$crypto_refs" ]; then
         local crypto_ref
@@ -323,11 +319,9 @@ plat_relocate_ssl_extensions() {
     cd "$dynload_dir" || fail "cannot enter $dynload_dir"
 
     # Find all potential old OpenSSL paths from the build
-    local old_ssl_paths
-    old_ssl_paths=$( /usr/bin/find "$OPENSSL_BUILD" -name 'libssl*.dylib' 2>/dev/null | /usr/bin/sort -u )
+    local old_ssl_paths=$( /usr/bin/find "$OPENSSL_BUILD" -name 'libssl*.dylib' 2>/dev/null | /usr/bin/sort -u )
 
-    local old_crypto_paths
-    old_crypto_paths=$( /usr/bin/find "$OPENSSL_BUILD" -name 'libcrypto*.dylib' 2>/dev/null | /usr/bin/sort -u )
+    local old_crypto_paths=$( /usr/bin/find "$OPENSSL_BUILD" -name 'libcrypto*.dylib' 2>/dev/null | /usr/bin/sort -u )
 
     if [ -z "$old_ssl_paths" ] && [ -z "$old_crypto_paths" ]; then
         echo "  No build-time OpenSSL dylibs found - nothing to relocate"
@@ -345,8 +339,7 @@ plat_relocate_ssl_extensions() {
         if [ -n "$old_ssl_paths" ]; then
             while IFS= read -r old_path; do
                 [ -z "$old_path" ] && continue
-                local has_ref
-                has_ref=$( /usr/bin/otool -L "$ext" | /usr/bin/grep -F "$old_path" || echo "" )
+                local has_ref=$( /usr/bin/otool -L "$ext" | /usr/bin/grep -F "$old_path" || echo "" )
 
                 if [ -n "$has_ref" ]; then
                     echo "    Changing libssl: $old_path -> @executable_path/../lib/libssl.dylib"
@@ -359,8 +352,7 @@ plat_relocate_ssl_extensions() {
         if [ -n "$old_crypto_paths" ]; then
             while IFS= read -r old_path; do
                 [ -z "$old_path" ] && continue
-                local has_ref
-                has_ref=$( /usr/bin/otool -L "$ext" | /usr/bin/grep -F "$old_path" || echo "" )
+                local has_ref=$( /usr/bin/otool -L "$ext" | /usr/bin/grep -F "$old_path" || echo "" )
 
                 if [ -n "$has_ref" ]; then
                     echo "    Changing libcrypto: $old_path -> @executable_path/../lib/libcrypto.dylib"
@@ -374,8 +366,7 @@ plat_relocate_ssl_extensions() {
 # Removes the run-time search paths (LC_RPATH) that point into the build tree
 plat_strip_build_search_paths() {
     local binary rpath paths removed=0
-    local candidates
-    candidates=$(/usr/bin/find "$INSTALL_DIR" -type f \( -name '*.dylib' -o -name '*.so' -o -perm -u+x \))
+    local candidates=$(/usr/bin/find "$INSTALL_DIR" -type f \( -name '*.dylib' -o -name '*.so' -o -perm -u+x \))
 
     while IFS= read -r binary; do
         [ -z "$binary" ] && continue
@@ -550,8 +541,7 @@ plat_build_tree_references() { # <file> <build root>
 # run paths: each one outside the distribution and the system is printed as "LC_RPATH <path>".
 plat_external_dependencies() { # <file>
     /usr/bin/file "$1" 2>/dev/null | /usr/bin/grep -q 'Mach-O' || return 0
-    local own_id=""
-    own_id=$(/usr/bin/otool -D "$1" 2>/dev/null | /usr/bin/sed -n '2p')
+    local own_id=$(/usr/bin/otool -D "$1" 2>/dev/null | /usr/bin/sed -n '2p')
     local dependencies=$(/usr/bin/otool -L "$1" 2>/dev/null \
         | /usr/bin/grep -E '^[[:space:]]' \
         | /usr/bin/awk '{print $1}' \
@@ -591,8 +581,7 @@ plat_external_dependencies() { # <file>
 # Runs the test script again where the system can run the other architecture (Rosetta)
 plat_run_tests_extra() { # <python> <test script>
     if [ "$ARCH" = "universal" ]; then
-        local build_arch
-        build_arch=$(/usr/bin/uname -m)
+        local build_arch=$(/usr/bin/uname -m)
 
         if [ "$build_arch" = "arm64" ]; then
             local is_rosetta_available=$(/usr/bin/arch -x86_64 /usr/bin/uname -m)
@@ -645,8 +634,7 @@ plat_prepare_universal_installs() { # <python folder> <major.minor>
         echo "  ${RED}The delocate patch is missing: $patch_file${RESET}" >&2
         return 1
     fi
-    local patched
-    patched="$(/usr/bin/grep -c -F 'Python-Embedding: darwin_delocate_lipo_patch' "$fuse_file")"
+    local patched="$(/usr/bin/grep -c -F 'Python-Embedding: darwin_delocate_lipo_patch' "$fuse_file")"
     if [ -n "$patched" ] && [ "$patched" != "0" ]; then
         return 0
     fi
@@ -723,8 +711,7 @@ plat_strip_installed_modules() { # <python folder>
 # later. Run after the last step that changes the files.
 plat_resign_broken_signatures() { # <python folder>
     echo "  Signing again what has a broken signature"
-    local candidates
-    candidates="$(/usr/bin/find "$1" -type f \( -name "*.dylib" -o -name "*.so" \))"
+    local candidates="$(/usr/bin/find "$1" -type f \( -name "*.dylib" -o -name "*.so" \))"
     local file archs arch has_signature verify_status sign_status broken
     local resigned=0
     while IFS= read -r file; do

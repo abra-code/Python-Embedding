@@ -27,8 +27,7 @@ verify_external_dependencies() {
     echo
 
     local offenders=0 binary outside
-    local candidates
-    candidates=$(/usr/bin/find "$FINAL_DIR" -type f \( -name '*.dylib' -o -name '*.so' -o -name '*.so.*' -o -perm -u+x \))
+    local candidates=$(/usr/bin/find "$FINAL_DIR" -type f \( -name '*.dylib' -o -name '*.so' -o -name '*.so.*' -o -perm -u+x \))
     while IFS= read -r binary; do
         [ -z "$binary" ] && continue
         outside=$(plat_external_dependencies "$binary")
@@ -145,8 +144,7 @@ verify_no_build_paths() {
     fi
 
     local offenders=0 binary refs
-    local candidates
-    candidates=$(/usr/bin/find "$FINAL_DIR" -type f \( -name '*.dylib' -o -name '*.so' -o -name '*.so.*' -o -perm -u+x \))
+    local candidates=$(/usr/bin/find "$FINAL_DIR" -type f \( -name '*.dylib' -o -name '*.so' -o -name '*.so.*' -o -perm -u+x \))
 
     while IFS= read -r binary; do
         [ -z "$binary" ] && continue

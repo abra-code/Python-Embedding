@@ -196,13 +196,11 @@ detect_latest_python() {
         
     # Strategy 1: Try GitHub tags API
     echo "  Trying GitHub API for cpython tags..."
-    local tags_json
-    tags_json=$(/usr/bin/curl -s --fail --max-time 10 "https://api.github.com/repos/python/cpython/tags?per_page=20" 2>/dev/null || echo "")
+    local tags_json=$(/usr/bin/curl -s --fail --max-time 10 "https://api.github.com/repos/python/cpython/tags?per_page=20" 2>/dev/null || echo "")
     
     if [ -n "$tags_json" ]; then
         # Extract stable version tags (v3.x.y format, excluding alpha/beta/rc)
-        local latest_tag
-        latest_tag=$(echo "$tags_json" | \
+        local latest_tag=$(echo "$tags_json" | \
             /usr/bin/grep -oE '"name":\s*"v3\.[0-9]+\.[0-9]+"' | \
             /usr/bin/grep -oE '3\.[0-9]+\.[0-9]+' | \
             /usr/bin/sort -V | \
@@ -217,12 +215,10 @@ detect_latest_python() {
     
     # Strategy 2: Scrape GitHub tags page as fallback
     echo "  Trying GitHub tags page scraping..."
-    local tags_page
-    tags_page=$(/usr/bin/curl -s --fail --max-time 10 "https://github.com/python/cpython/tags" 2>/dev/null || echo "")
+    local tags_page=$(/usr/bin/curl -s --fail --max-time 10 "https://github.com/python/cpython/tags" 2>/dev/null || echo "")
     
     if [ -n "$tags_page" ]; then
-        local latest_tag
-        latest_tag=$(echo "$tags_page" | \
+        local latest_tag=$(echo "$tags_page" | \
             /usr/bin/grep -oE 'href="/python/cpython/releases/tag/v3\.[0-9]+\.[0-9]+"' | \
             /usr/bin/grep -oE '3\.[0-9]+\.[0-9]+' | \
             /usr/bin/sort -V | \
@@ -238,8 +234,7 @@ detect_latest_python() {
     # Strategy 3: Parse python.org/downloads/source/
     # This does not seem to work. curl return status 56 and the result is empty
     echo "  Trying python.org downloads page..."
-    local downloads_page
-    downloads_page=$(/usr/bin/curl -s --fail --max-time 10 \
+    local downloads_page=$(/usr/bin/curl -s --fail --max-time 10 \
         -H "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" \
         "https://www.python.org/downloads/source/" 2>/dev/null || echo "")
     
@@ -408,8 +403,7 @@ download_python() {
 detect_latest_openssl() {
     echo "Detecting latest stable OpenSSL version"
 
-    local latest_url
-    latest_url=$(/usr/bin/curl -s --head -w '%{redirect_url}' https://github.com/openssl/openssl/releases/latest 2>/dev/null || echo "")
+    local latest_url=$(/usr/bin/curl -s --head -w '%{redirect_url}' https://github.com/openssl/openssl/releases/latest 2>/dev/null || echo "")
 
     if [[ "$latest_url" =~ /tag/openssl-([^/]+)$ ]]; then
         OPENSSL_VERSION="${BASH_REMATCH[1]}"
@@ -423,13 +417,11 @@ detect_latest_openssl() {
 
 detect_latest_openssl_36x() {
     echo "  Detecting latest stable OpenSSL 3.6.x version..."
-    local releases_json
-    releases_json=$(/usr/bin/curl -s --fail --max-time 10 \
+    local releases_json=$(/usr/bin/curl -s --fail --max-time 10 \
         "https://api.github.com/repos/openssl/openssl/releases?per_page=50" 2>/dev/null || echo "")
 
     if [ -n "$releases_json" ]; then
-        local latest_36x
-        latest_36x=$(echo "$releases_json" | \
+        local latest_36x=$(echo "$releases_json" | \
             /usr/bin/grep -oE '"tag_name":\s*"openssl-3\.6\.[0-9]+"' | \
             /usr/bin/grep -oE '3\.6\.[0-9]+' | \
             /usr/bin/sort -V | \
@@ -514,8 +506,7 @@ fetch_openssl() {
             # named another file would pass: it has to name this tarball ("<hash> *<name>" or
             # "<hash>  <name>")
             local checksum_ok=false
-            local named_file
-            named_file="$(/usr/bin/awk 'NR == 1 { sub(/^\*/, "", $2); print $2 }' "${tarball}.sha256")"
+            local named_file="$(/usr/bin/awk 'NR == 1 { sub(/^\*/, "", $2); print $2 }' "${tarball}.sha256")"
             if [ "$named_file" = "${tarball##*/}" ]; then
                 /usr/bin/shasum --algorithm 256 --check "${tarball}.sha256" && checksum_ok=true
             else
@@ -603,8 +594,7 @@ build_openssl() {
 detect_latest_xz() {
     echo "Detecting latest stable xz version..."
 
-    local latest_url
-    latest_url=$(/usr/bin/curl -s --head -w '%{redirect_url}' https://github.com/tukaani-project/xz/releases/latest 2>/dev/null || echo "")
+    local latest_url=$(/usr/bin/curl -s --head -w '%{redirect_url}' https://github.com/tukaani-project/xz/releases/latest 2>/dev/null || echo "")
 
     if [[ "$latest_url" =~ /tag/v([^/]+)$ ]]; then
         XZ_VERSION="${BASH_REMATCH[1]}"
@@ -723,8 +713,7 @@ zstd_wanted() {
 detect_latest_zstd() {
     echo "Detecting latest stable zstd version..."
 
-    local latest_url
-    latest_url=$(/usr/bin/curl -s --head -w '%{redirect_url}' https://github.com/facebook/zstd/releases/latest 2>/dev/null || echo "")
+    local latest_url=$(/usr/bin/curl -s --head -w '%{redirect_url}' https://github.com/facebook/zstd/releases/latest 2>/dev/null || echo "")
 
     if [[ "$latest_url" =~ /tag/v([0-9][0-9.]*)$ ]]; then
         ZSTD_VERSION="${BASH_REMATCH[1]}"
@@ -895,8 +884,7 @@ configure_python() {
     )
 
     # A system with no such flag (Linux) adds nothing, not an empty argument
-    local environment_flag
-    environment_flag="$(plat_python_environment_flag)"
+    local environment_flag="$(plat_python_environment_flag)"
     if [ -n "$environment_flag" ]; then
         flags+=("$environment_flag")
     fi
@@ -962,8 +950,7 @@ fix_helper_shebangs() {
         [ -f "$script" ] || continue
         [ -L "$script" ] && continue
 
-        local first_line
-        first_line=$(head -n 1 "$script" 2>/dev/null || echo "")
+        local first_line=$(head -n 1 "$script" 2>/dev/null || echo "")
         echo "$first_line" | /usr/bin/grep -q '^#!.*python' || continue
 
         echo "  Changing shebang in $(basename "$script")"
@@ -1044,8 +1031,7 @@ verify_lzma_static() {
         found_lzma=true
 
         echo "  Checking: $ext"
-        local lzma_dylib_ref
-        lzma_dylib_ref=$(plat_binary_deps "$ext" | /usr/bin/grep "liblzma" || echo "")
+        local lzma_dylib_ref=$(plat_binary_deps "$ext" | /usr/bin/grep "liblzma" || echo "")
 
         if [ -n "$lzma_dylib_ref" ]; then
             echo "  ${RED}FAIL: _lzma has dynamic dependency on liblzma:${RESET}"
@@ -1147,8 +1133,7 @@ scrub_build_paths() {
     local record
     local kept
     local status
-    local records
-    records=$(/usr/bin/find "$INSTALL_DIR" -type f -name RECORD -path '*.dist-info/*')
+    local records=$(/usr/bin/find "$INSTALL_DIR" -type f -name RECORD -path '*.dist-info/*')
     while IFS= read -r record; do
         [ -z "$record" ] && continue
         LC_ALL=C /usr/bin/grep -qF -- "${BUILD_FLAVOR_DIR}/" "$record"
@@ -1173,12 +1158,10 @@ scrub_build_paths() {
     done <<< "$records"
 
     # The path is data here, not a pattern: escape what sed would interpret.
-    local pattern
-    pattern=$(printf '%s' "$BUILD_FLAVOR_DIR" | LC_ALL=C /usr/bin/sed 's/[][\.*^$|]/\\&/g')
+    local pattern=$(printf '%s' "$BUILD_FLAVOR_DIR" | LC_ALL=C /usr/bin/sed 's/[][\.*^$|]/\\&/g')
 
     local text_file
-    local text_files
-    text_files=$(LC_ALL=C /usr/bin/grep -rIlF -- "$BUILD_FLAVOR_DIR" "$INSTALL_DIR")
+    local text_files=$(LC_ALL=C /usr/bin/grep -rIlF -- "$BUILD_FLAVOR_DIR" "$INSTALL_DIR")
     while IFS= read -r text_file; do
         [ -z "$text_file" ] && continue
         [ -L "$text_file" ] && continue
@@ -1207,8 +1190,7 @@ scrub_build_paths() {
         done
     fi
 
-    local leftover
-    leftover=$(LC_ALL=C /usr/bin/grep -rIlF -- "$BUILD_FLAVOR_DIR" "$INSTALL_DIR")
+    local leftover=$(LC_ALL=C /usr/bin/grep -rIlF -- "$BUILD_FLAVOR_DIR" "$INSTALL_DIR")
     if [ -n "$leftover" ]; then
         echo "$leftover" | LC_ALL=C /usr/bin/sed 's|^|    |'
         fail "text files still name the build directory $BUILD_FLAVOR_DIR"
@@ -1216,8 +1198,7 @@ scrub_build_paths() {
 
     # -I above skipped the binaries; say what is left in them instead of
     # letting "OK" read as "the path is gone".
-    local binaries
-    binaries=$(LC_ALL=C /usr/bin/grep -rlF -- "$BUILD_FLAVOR_DIR" "$INSTALL_DIR")
+    local binaries=$(LC_ALL=C /usr/bin/grep -rlF -- "$BUILD_FLAVOR_DIR" "$INSTALL_DIR")
     echo "  ${GREEN}OK: no text file names $BUILD_FLAVOR_DIR${RESET}"
     if [ -n "$binaries" ]; then
         echo "  Still present as compiled-in strings (not rewritten):"
@@ -1840,8 +1821,7 @@ build_with_replay() {
         bootstrap_method="path"
     fi
 
-    local replay_bin
-    replay_bin=$("$bootstrap" \
+    local replay_bin=$("$bootstrap" \
         --min-version="$REPLAY_MIN_VERSION" \
         --tools-dir="$tools_dir" \
         --method="$bootstrap_method") || fail "could not obtain replay >= $REPLAY_MIN_VERSION"

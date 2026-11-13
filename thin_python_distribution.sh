@@ -264,8 +264,7 @@ remove_component() {
     if [[ "$comp" == "codecs_east_asian" ]]; then
         local codec
         for codec in jp cn hk kr tw; do
-            local codec_files
-            codec_files=$(/usr/bin/find "$dynload" -maxdepth 1 -name "_codecs_${codec}*.so" 2>/dev/null || echo "")
+            local codec_files=$(/usr/bin/find "$dynload" -maxdepth 1 -name "_codecs_${codec}*.so" 2>/dev/null || echo "")
             
             if [ -n "$codec_files" ]; then
                 local codec_file

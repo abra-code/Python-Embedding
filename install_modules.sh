@@ -250,8 +250,7 @@ verify_installed_dependencies() {
     plat_check_verify_tools
     local failed=0
     local file missing
-    local candidates
-    candidates=$(/usr/bin/find "$PYTHON_DIR/lib/python${MAJOR_MINOR}/site-packages" -type f \( -name '*.so' -o -name '*.so.*' -o -name '*.dylib' \) 2>/dev/null)
+    local candidates=$(/usr/bin/find "$PYTHON_DIR/lib/python${MAJOR_MINOR}/site-packages" -type f \( -name '*.so' -o -name '*.so.*' -o -name '*.dylib' \) 2>/dev/null)
     while IFS= read -r file; do
         [ -z "$file" ] && continue
         missing=$(plat_installed_module_dependencies "$file")

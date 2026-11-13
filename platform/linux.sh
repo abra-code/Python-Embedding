@@ -83,8 +83,7 @@ plat_check_verify_tools() {
 }
 
 plat_validate_arch() { # <arch>
-    local machine
-    machine="$(plat_machine_arch)"
+    local machine="$(plat_machine_arch)"
     case "$1" in
         "$machine") ;;
         arm64)
@@ -135,8 +134,7 @@ plat_binary_deps() { # <file>
 }
 
 plat_toolchain_inputs() {
-    local cc_path
-    cc_path="$(command -v cc 2>/dev/null)"
+    local cc_path="$(command -v cc 2>/dev/null)"
     if [ -n "$cc_path" ]; then
         /usr/bin/readlink -f "$cc_path"
     fi
@@ -171,8 +169,7 @@ plat_prepare_tools() {
         return 0
     fi
     local tools_bin="${BUILD_ROOT}/tools/bin"
-    local machine
-    machine="$(plat_machine_arch)"
+    local machine="$(plat_machine_arch)"
     local expected_var="PATCHELF_SHA256_${machine}"
     local expected="${!expected_var:-}"
     [ -n "$expected" ] || fail "no pinned patchelf for $machine"
@@ -192,8 +189,7 @@ plat_fetch_verified() { # <url> <file> <sha256>
     if [ ! -f "$2" ]; then
         download_to "$1" "$2" || fail "could not download $1"
     fi
-    local actual
-    actual="$(/usr/bin/sha256sum "$2" | /usr/bin/awk '{print $1}')"
+    local actual="$(/usr/bin/sha256sum "$2" | /usr/bin/awk '{print $1}')"
     if [ "$actual" != "$3" ]; then
         /bin/rm -f "$2"
         fail "SHA-256 of $(/usr/bin/basename "$2") is $actual, expected $3 (the file was removed)"
@@ -348,8 +344,7 @@ plat_openssl_so_version() {
     # A replay step is handed only the versions it reads: then the built library tells
     # (libssl.so -> libssl.so.4)
     if ! [[ "$so_version" =~ ^[0-9]+$ ]] && [ -L "${OPENSSL_INSTALL:-}/lib/libssl.so" ]; then
-        local target
-        target="$(/usr/bin/readlink "$OPENSSL_INSTALL/lib/libssl.so")"
+        local target="$(/usr/bin/readlink "$OPENSSL_INSTALL/lib/libssl.so")"
         so_version="${target##*.so.}"
     fi
     if ! [[ "$so_version" =~ ^[0-9]+$ ]]; then
@@ -397,8 +392,7 @@ plat_relocate_ssl_extensions() {
 plat_strip_build_search_paths() {
     local removed=0
     local binary entry
-    local candidates
-    candidates=$(/usr/bin/find "$INSTALL_DIR" -type f \( -name '*.so' -o -name '*.so.*' -o -perm -u+x \))
+    local candidates=$(/usr/bin/find "$INSTALL_DIR" -type f \( -name '*.so' -o -name '*.so.*' -o -perm -u+x \))
     while IFS= read -r binary; do
         [ -z "$binary" ] && continue
         /usr/bin/file -b "$binary" 2>/dev/null | /usr/bin/grep -q '^ELF' || continue
@@ -458,8 +452,7 @@ plat_verify_binaries() {
     echo
     echo "==== Verifying ELF machine and glibc floor ($GLIBC_FLOOR) ===="
     echo
-    local machine
-    machine="$(plat_machine_arch)"
+    local machine="$(plat_machine_arch)"
     local expect
     case "$machine" in
         aarch64) expect="AArch64" ;;
@@ -469,8 +462,7 @@ plat_verify_binaries() {
     local failed=0
     local newest_overall=""
     local binary
-    local candidates
-    candidates=$(/usr/bin/find "$FINAL_DIR" -type f \( -name '*.so' -o -name '*.so.*' -o -perm -u+x \))
+    local candidates=$(/usr/bin/find "$FINAL_DIR" -type f \( -name '*.so' -o -name '*.so.*' -o -perm -u+x \))
     while IFS= read -r binary; do
         [ -z "$binary" ] && continue
         /usr/bin/file -b "$binary" 2>/dev/null | /usr/bin/grep -q '^ELF' || continue
@@ -564,8 +556,7 @@ plat_installed_module_dependencies() { # <file>
     done
     /usr/bin/file -b "$1" 2>/dev/null | /usr/bin/grep -q '^ELF' || return 0
     local origin="${1%/*}"
-    local run_path
-    run_path="$(/usr/bin/readelf -d "$1" 2>/dev/null | /usr/bin/sed -n 's/.*(\(RPATH\|RUNPATH\)).*\[\(.*\)\]/\2/p' | /usr/bin/head -n 1)"
+    local run_path="$(/usr/bin/readelf -d "$1" 2>/dev/null | /usr/bin/sed -n 's/.*(\(RPATH\|RUNPATH\)).*\[\(.*\)\]/\2/p' | /usr/bin/head -n 1)"
     local -a folders=()
     if [ -n "$run_path" ]; then
         IFS=':' read -r -a folders <<< "$run_path"
