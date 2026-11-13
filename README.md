@@ -85,6 +85,8 @@ replay 2.2 or newer is required (2.2 is the release that introduced the executio
 2. Otherwise the latest release `.pkg` is downloaded, checked with `pkgutil --check-signature`, and its **payload expanded in place** with `xar` and `cpio`. A `.pkg` is a xar archive, so the binary can be lifted out of it without running the installer - which is what would otherwise need an authorization prompt.
 3. If that fails, the tool is built from source with `swift build -c release` and the products are copied into `build/tools/bin/`.
 
+On Linux only step 1 applies: the release packages are macOS installers, and replay builds there with its own `build-linux.sh`. Build it in a clone of https://github.com/abra-code/replay, then put it on `PATH` or set `REPLAY_BIN`; without one the bootstrap says so and the build stops.
+
 The upstream one-liner installer is deliberately not used: it installs into `~/.local/bin` and appends a `PATH` line to `~/.zshrc`, and a build script should not edit your shell configuration. If you prefer that route, run it yourself and the build will find the result on `PATH`:
 
 ```bash

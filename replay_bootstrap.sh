@@ -14,6 +14,11 @@
 # prompt, no system-wide side effects, and nothing written outside the build
 # tree. That is the default method here. Building from source is the fallback.
 #
+# On Linux only an installed replay is used (REPLAY_BIN, PATH, or one placed in
+# the tools folder): the release packages are macOS installers, and replay
+# builds there with its own build-linux.sh. Without one the script says so and
+# exits 1, whatever the method.
+#
 # All progress goes to stderr. The resolved path is the only thing on stdout, so
 # callers can do:  REPLAY_BIN=$(./replay_bootstrap.sh) || exit 1
 #
@@ -25,8 +30,8 @@
 #   --tools-dir=DIR     Where a bootstrapped copy is kept (default: ./build/tools)
 #   --method=METHOD     auto (default), pkg, source, or path
 #                       auto   - reuse an installed/bootstrapped binary, else pkg, else source
-#                       pkg    - expand the payload of the latest release .pkg (no authorization)
-#                       source - git clone + swift build -c release
+#                       pkg    - expand the payload of the latest release .pkg (no authorization; macOS)
+#                       source - git clone + swift build -c release (macOS)
 #                       path   - only accept an already-installed binary, never install
 #   --source-dir=DIR    Existing replay checkout to build from instead of cloning
 #   --force             Ignore any already-usable binary and bootstrap a fresh one
@@ -54,7 +59,7 @@ SOURCE_REPO="https://github.com/abra-code/replay.git"
 SIBLING_TOOLS=(dispatch gate fingerprint)
 
 show_help() {
-    /usr/bin/sed -n '2,34p' "$0" | /usr/bin/sed 's|^# \{0,1\}||'
+    /usr/bin/sed -n '2,39p' "$0" | /usr/bin/sed 's|^# \{0,1\}||'
     exit 0
 }
 
@@ -185,7 +190,7 @@ verify_pkg_signature() {
     if [ $? -ne 0 ]; then
         log "  ${RED}Refusing the downloaded package: it is not signed by a trusted authority${RESET}"
         log "$(printf '%s\n' "$output" | /usr/bin/sed 's/^/    /')"
-        log "  Use --replay-bootstrap=source to build replay from the git repository instead."
+        log "  Use --method=source (build-embedded-python.sh: --replay-bootstrap=source) to build replay from the git repository instead."
         return 1
     fi
 
@@ -247,12 +252,6 @@ extract_pkg_payload() {
 }
 
 bootstrap_from_pkg() {
-    # replay's release packages are macOS installers (.pkg)
-    local system="$(/usr/bin/uname -s)"
-    if [ "$system" != "Darwin" ]; then
-        log "  replay's release packages are for macOS; not used on $system"
-        return 1
-    fi
     log "  Looking up the latest replay release..."
 
     local url=""
@@ -336,14 +335,6 @@ bootstrap_from_pkg() {
 # should not edit the user's shell configuration behind their back. The same
 # swift build runs here, and the products land in the build tree.
 bootstrap_from_source() {
-    # On Linux replay builds with its own build-linux.sh (flags a plain swift build lacks), and its
-    # release packages are macOS installers: only a replay already there can be used
-    local system="$(/usr/bin/uname -s)"
-    if [ "$system" != "Darwin" ]; then
-        log "  ${RED}replay is not built from source here on $system${RESET}: build it with build-linux.sh in a"
-        log "  clone of https://github.com/abra-code/replay, then put it on PATH or set REPLAY_BIN"
-        return 1
-    fi
     /usr/bin/xcode-select -p >/dev/null 2>&1
     local tools_status=$?
     if [ "$tools_status" -ne 0 ]; then
@@ -416,6 +407,21 @@ if [ "$METHOD" = "path" ]; then
     exit 1
 fi
 
+# Elsewhere than macOS neither method applies: the release packages are macOS installers, and
+# replay builds on Linux with its own build-linux.sh (flags a plain swift build lacks)
+system="$(/usr/bin/uname -s)"
+if [ "$system" != "Darwin" ]; then
+    if $FORCE; then
+        log "  ${RED}--force asks for a fresh replay; on $system this script does not install one${RESET}"
+        log "  Without --force a replay >= $MIN_VERSION on PATH or in REPLAY_BIN is used. Otherwise:"
+    else
+        log "  ${RED}No replay >= $MIN_VERSION found; on $system this script does not install one${RESET}"
+    fi
+    log "  Build it with build-linux.sh in a clone of https://github.com/abra-code/replay,"
+    log "  then put it on PATH or set REPLAY_BIN, and re-run this build."
+    exit 1
+fi
+
 if [ "$METHOD" = "auto" ] || [ "$METHOD" = "pkg" ]; then
     log "  Bootstrapping replay from the latest release package"
     if resolved=$(bootstrap_from_pkg); then
@@ -435,11 +441,7 @@ if resolved=$(bootstrap_from_source); then
 fi
 
 log "  ${RED}Could not obtain a usable replay >= $MIN_VERSION${RESET}"
-# install.sh is the macOS route; elsewhere bootstrap_from_source has already said what to do
-system="$(/usr/bin/uname -s)"
-if [ "$system" = "Darwin" ]; then
-    log "  You can install it manually with:"
-    log "    source <(/usr/bin/curl -fsSL 'https://raw.githubusercontent.com/abra-code/replay/refs/heads/master/install.sh')"
-    log "  then re-run this build."
-fi
+log "  You can install it manually with:"
+log "    source <(/usr/bin/curl -fsSL 'https://raw.githubusercontent.com/abra-code/replay/refs/heads/master/install.sh')"
+log "  then re-run this build."
 exit 1
