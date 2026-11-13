@@ -1828,10 +1828,16 @@ build_with_replay() {
         bootstrap_method="path"
     fi
 
-    local replay_bin=$("$bootstrap" \
+    # Declared apart from its assignment: the bootstrap's status is checked, and `local` would hide it
+    local replay_bin
+    replay_bin=$("$bootstrap" \
         --min-version="$REPLAY_MIN_VERSION" \
         --tools-dir="$tools_dir" \
-        --method="$bootstrap_method") || fail "could not obtain replay >= $REPLAY_MIN_VERSION"
+        --method="$bootstrap_method")
+    local bootstrap_status=$?
+    if [ "$bootstrap_status" -ne 0 ]; then
+        fail "could not obtain replay >= $REPLAY_MIN_VERSION"
+    fi
 
     echo
     echo "==== Generating playlist ===="

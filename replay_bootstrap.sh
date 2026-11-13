@@ -247,6 +247,12 @@ extract_pkg_payload() {
 }
 
 bootstrap_from_pkg() {
+    # replay's release packages are macOS installers (.pkg)
+    local system="$(/usr/bin/uname -s)"
+    if [ "$system" != "Darwin" ]; then
+        log "  replay's release packages are for macOS; not used on $system"
+        return 1
+    fi
     log "  Looking up the latest replay release..."
 
     local url=""
@@ -330,7 +336,17 @@ bootstrap_from_pkg() {
 # should not edit the user's shell configuration behind their back. The same
 # swift build runs here, and the products land in the build tree.
 bootstrap_from_source() {
-    if ! /usr/bin/xcode-select -p >/dev/null 2>&1; then
+    # On Linux replay builds with its own build-linux.sh (flags a plain swift build lacks), and its
+    # release packages are macOS installers: only a replay already there can be used
+    local system="$(/usr/bin/uname -s)"
+    if [ "$system" != "Darwin" ]; then
+        log "  ${RED}replay is not built from source here on $system${RESET}: build it with build-linux.sh in a"
+        log "  clone of https://github.com/abra-code/replay, then put it on PATH or set REPLAY_BIN"
+        return 1
+    fi
+    /usr/bin/xcode-select -p >/dev/null 2>&1
+    local tools_status=$?
+    if [ "$tools_status" -ne 0 ]; then
         log "  ${RED}Xcode command line tools are required to build from source${RESET}"
         log "  Install them with: xcode-select --install"
         return 1
@@ -419,7 +435,11 @@ if resolved=$(bootstrap_from_source); then
 fi
 
 log "  ${RED}Could not obtain a usable replay >= $MIN_VERSION${RESET}"
-log "  You can install it manually with:"
-log "    source <(/usr/bin/curl -fsSL 'https://raw.githubusercontent.com/abra-code/replay/refs/heads/master/install.sh')"
-log "  then re-run this build."
+# install.sh is the macOS route; elsewhere bootstrap_from_source has already said what to do
+system="$(/usr/bin/uname -s)"
+if [ "$system" = "Darwin" ]; then
+    log "  You can install it manually with:"
+    log "    source <(/usr/bin/curl -fsSL 'https://raw.githubusercontent.com/abra-code/replay/refs/heads/master/install.sh')"
+    log "  then re-run this build."
+fi
 exit 1
