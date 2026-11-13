@@ -872,7 +872,6 @@ configure_python() {
 
     local -a flags=(
         --enable-shared
-        --enable-optimizations
         --with-lto
         --prefix="$INSTALL_DIR"
         --with-openssl="$OPENSSL_INSTALL"
@@ -882,6 +881,12 @@ configure_python() {
         # and most Linux systems lack) configure silently fell back to the slow pure-Python decimal
         --with-system-libmpdec=no
     )
+
+    # PGO, which runs the new interpreter: not in a cross build (plat_python_pgo_flag)
+    local pgo_flag="$(plat_python_pgo_flag)"
+    if [ -n "$pgo_flag" ]; then
+        flags+=("$pgo_flag")
+    fi
 
     # A system with no such flag (Linux) adds nothing, not an empty argument
     local environment_flag="$(plat_python_environment_flag)"
@@ -1431,7 +1436,9 @@ run_task() {
         setup_lzma_module)   setup_lzma_module ;;
         configure_python)    task_configure_python ;;
         build_python)        task_build_python ;;
-        build_deps)          plat_build_extra_dependencies ;;
+        # The other dependency builds set up their environment themselves; a sequential build
+        # reaches this one with it already set (Linux cross build: the target's compiler for zlib)
+        build_deps)          plat_dependency_build_environment; plat_build_extra_dependencies ;;
         # prepare() sets up the system's tools in a sequential build (Linux: patchelf), which
         # postprocess uses
         postprocess)         plat_prepare_tools; task_postprocess ;;

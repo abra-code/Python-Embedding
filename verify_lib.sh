@@ -53,6 +53,12 @@ verify_required_modules() {
     echo "==== Verifying the required extension modules import ===="
     echo
 
+    # A cross build's interpreter is for another machine: nothing of it can run here
+    if ! plat_runs_built_python; then
+        echo "  ${RED}SKIPPED${RESET}: a cross build ($(plat_built_arch) on $(plat_machine_arch)): the interpreter cannot run on this machine; run verify_distribution.sh on a machine of that architecture"
+        return 0
+    fi
+
     local modules="$VERIFY_REQUIRED_MODULES"
     # An empty list would pass with nothing checked
     if [ -z "$modules" ]; then
@@ -99,6 +105,12 @@ run_tests() {
     echo
     echo "==== Running basic sanity tests on the built Python ===="
     echo
+
+    # A cross build's interpreter is for another machine: nothing of it can run here
+    if ! plat_runs_built_python; then
+        echo "  ${RED}SKIPPED${RESET}: a cross build ($(plat_built_arch) on $(plat_machine_arch)): the interpreter cannot run on this machine; run verify_distribution.sh on a machine of that architecture"
+        return 0
+    fi
 
     local test_script="${VERIFY_LIB_DIR}/test_custom_python.py"
     local python_bin="$FINAL_DIR/bin/python3"

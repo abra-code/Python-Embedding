@@ -82,21 +82,81 @@ plat_check_verify_tools() {
     fi
 }
 
+# A cross build (x86_64 on an aarch64 machine): the GNU triple of the target, its tools'
+# prefix; empty for a build for this machine. Set by plat_validate_arch.
+PLAT_CROSS_TRIPLE=""
+
 plat_validate_arch() { # <arch>
     local machine="$(plat_machine_arch)"
     case "$1" in
         "$machine") ;;
         arm64)
             if [ "$machine" != "aarch64" ]; then
-                echo "Invalid ARCH: $1 (this machine is $machine; a Linux build is for the machine it runs on)"; exit 1
+                echo "Invalid ARCH: $1 (this machine is $machine; a Linux build is for the machine it runs on, or x86_64 from aarch64)"; exit 1
             fi
             ;;
-        *) echo "Invalid ARCH: $1 (this machine is $machine; a Linux build is for the machine it runs on, no universal)"; exit 1 ;;
+        x86_64)
+            # x86_64 from aarch64 with Debian's cross compiler (gcc-x86-64-linux-gnu, and the target's
+            # libraries the build links through multiarch: uuid-dev:amd64, libncurses-dev:amd64)
+            if [ "$machine" != "aarch64" ]; then
+                echo "Invalid ARCH: $1 (this machine is $machine; a cross build is x86_64 from aarch64)"; exit 1
+            fi
+            local tool
+            for tool in gcc g++ ar ranlib strip; do
+                if [ ! -x "/usr/bin/x86_64-linux-gnu-$tool" ]; then
+                    echo "Invalid ARCH: $1: a cross build needs /usr/bin/x86_64-linux-gnu-$tool (packages gcc-x86-64-linux-gnu, g++-x86-64-linux-gnu, binutils-x86-64-linux-gnu)"; exit 1
+                fi
+            done
+            PLAT_CROSS_TRIPLE="x86_64-linux-gnu"
+            ;;
+        *) echo "Invalid ARCH: $1 (this machine is $machine; a Linux build is for the machine it runs on, or x86_64 from aarch64; no universal)"; exit 1 ;;
     esac
 }
 
 plat_target_archs() { # <arch>
-    plat_machine_arch
+    if [ -n "$PLAT_CROSS_TRIPLE" ]; then
+        echo "${PLAT_CROSS_TRIPLE%%-*}"
+    else
+        plat_machine_arch
+    fi
+}
+
+# Whether the built interpreter runs on this machine: not in a cross build, whose tests and module
+# imports are then skipped, saying so (the owner's choice: the x86_64 tests run on an x86_64 machine)
+plat_runs_built_python() {
+    [ -z "$PLAT_CROSS_TRIPLE" ]
+}
+
+# The architecture the built binaries are for: the target's in a cross build
+plat_built_arch() {
+    if [ -n "$PLAT_CROSS_TRIPLE" ]; then
+        echo "${PLAT_CROSS_TRIPLE%%-*}"
+    else
+        plat_machine_arch
+    fi
+}
+
+# The strip that reads the built binaries
+plat_strip_tool() {
+    if [ -n "$PLAT_CROSS_TRIPLE" ]; then
+        echo "/usr/bin/${PLAT_CROSS_TRIPLE}-strip"
+    else
+        echo "/usr/bin/strip"
+    fi
+}
+
+# configure's --host for a dependency in a cross build; nothing otherwise
+plat_configure_host_flag() {
+    if [ -n "$PLAT_CROSS_TRIPLE" ]; then
+        echo "--host=$PLAT_CROSS_TRIPLE"
+    fi
+}
+
+# PGO runs the new interpreter to profile it, which a cross build cannot
+plat_python_pgo_flag() {
+    if [ -z "$PLAT_CROSS_TRIPLE" ]; then
+        echo "--enable-optimizations"
+    fi
 }
 
 # --- file names -------------------------------------------------------------
@@ -114,7 +174,7 @@ plat_libpython_file() { # <major.minor>
 }
 
 plat_config_dir_name() { # <major.minor>
-    echo "config-${1}-$(plat_machine_arch)-linux-gnu"
+    echo "config-${1}-$(plat_built_arch)-linux-gnu"
 }
 
 # --- small operations ---------------------------------------------------------
@@ -137,6 +197,14 @@ plat_toolchain_inputs() {
     local cc_path="$(command -v cc 2>/dev/null)"
     if [ -n "$cc_path" ]; then
         /usr/bin/readlink -f "$cc_path"
+    fi
+    # A cross build's compiler too: it makes every target object; and the Python it runs, so a
+    # cached configure does not survive another one
+    if [ -n "$PLAT_CROSS_TRIPLE" ]; then
+        /usr/bin/readlink -f "/usr/bin/${PLAT_CROSS_TRIPLE}-gcc"
+        local build_python="$(plat_cross_build_python)"
+        [ -n "$build_python" ] || exit 1
+        /usr/bin/readlink -f "$build_python"
     fi
 }
 
@@ -201,6 +269,13 @@ plat_fetch_verified() { # <url> <file> <sha256>
 
 plat_dependency_build_environment() {
     export CFLAGS="-O2 -fPIC"
+    if [ -n "$PLAT_CROSS_TRIPLE" ]; then
+        # Every dependency's build takes its compiler and archiver from these (OpenSSL's Configure,
+        # autoconf, zstd's make); zlib's configure also names its tools by CHOST
+        export CC="/usr/bin/${PLAT_CROSS_TRIPLE}-gcc" CXX="/usr/bin/${PLAT_CROSS_TRIPLE}-g++"
+        export AR="/usr/bin/${PLAT_CROSS_TRIPLE}-ar" RANLIB="/usr/bin/${PLAT_CROSS_TRIPLE}-ranlib"
+        export STRIP="/usr/bin/${PLAT_CROSS_TRIPLE}-strip" CHOST="$PLAT_CROSS_TRIPLE"
+    fi
 }
 
 plat_configure_openssl() { # <architecture> <install folder>
@@ -220,7 +295,7 @@ plat_merge_openssl() { # (one architecture: nothing to merge)
 
 plat_configure_xz() { # <architecture> <install folder>
     echo "Configuring xz for $1 (static only)..."
-    run_checked "$XZ_SRC/configure" \
+    run_checked "$XZ_SRC/configure" $(plat_configure_host_flag) \
         --prefix="$2" \
         --disable-shared \
         --enable-static \
@@ -272,14 +347,16 @@ plat_build_extra_dependencies() {
     tarball="$DOWNLOAD_DIR/bzip2-${BZIP2_VERSION}.tar.gz"
     plat_fetch_verified "https://sourceware.org/pub/bzip2/bzip2-${BZIP2_VERSION}.tar.gz" "$tarball" "$BZIP2_SHA256"
     /bin/mkdir -p "$deps_src/bzip2" && run_checked /usr/bin/tar xzf "$tarball" -C "$deps_src/bzip2" --strip-components=1
-    (cd "$deps_src/bzip2" && run_checked /usr/bin/make -j"$BUILD_JOBS" libbz2.a CFLAGS="-O2 -fPIC -D_FILE_OFFSET_BITS=64") || fail "bzip2 build failed"
+    # bzip2's Makefile names its own CC, AR and RANLIB: given on the command line, they win
+    (cd "$deps_src/bzip2" && run_checked /usr/bin/make -j"$BUILD_JOBS" libbz2.a CFLAGS="-O2 -fPIC -D_FILE_OFFSET_BITS=64" \
+        CC="${CC:-gcc}" AR="${AR:-ar}" RANLIB="${RANLIB:-ranlib}") || fail "bzip2 build failed"
     run_checked /bin/cp "$deps_src/bzip2/libbz2.a" "$LINUX_DEPS_INSTALL/lib/"
     run_checked /bin/cp "$deps_src/bzip2/bzlib.h" "$LINUX_DEPS_INSTALL/include/"
 
     tarball="$DOWNLOAD_DIR/libffi-${LIBFFI_VERSION}.tar.gz"
     plat_fetch_verified "https://github.com/libffi/libffi/releases/download/v${LIBFFI_VERSION}/libffi-${LIBFFI_VERSION}.tar.gz" "$tarball" "$LIBFFI_SHA256"
     /bin/mkdir -p "$deps_src/libffi" && run_checked /usr/bin/tar xzf "$tarball" -C "$deps_src/libffi" --strip-components=1
-    (cd "$deps_src/libffi" && run_checked ./configure --prefix="$LINUX_DEPS_INSTALL" --libdir="$LINUX_DEPS_INSTALL/lib" \
+    (cd "$deps_src/libffi" && run_checked ./configure $(plat_configure_host_flag) --prefix="$LINUX_DEPS_INSTALL" --libdir="$LINUX_DEPS_INSTALL/lib" \
         --disable-shared --enable-static --with-pic --disable-docs \
         && run_checked /usr/bin/make -j"$BUILD_JOBS" && run_checked /usr/bin/make install) || fail "libffi build failed"
 
@@ -287,7 +364,7 @@ plat_build_extra_dependencies() {
     plat_fetch_verified "https://www.sqlite.org/${SQLITE_YEAR}/sqlite-autoconf-${SQLITE_VERSION}.tar.gz" "$tarball" "$SQLITE_SHA256"
     /bin/mkdir -p "$deps_src/sqlite" && run_checked /usr/bin/tar xzf "$tarball" -C "$deps_src/sqlite" --strip-components=1
     (cd "$deps_src/sqlite" && CFLAGS="-O2 -fPIC -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_JSON1 -DSQLITE_ENABLE_RTREE" \
-        run_checked ./configure --prefix="$LINUX_DEPS_INSTALL" --disable-shared --enable-static \
+        run_checked ./configure $(plat_configure_host_flag) --prefix="$LINUX_DEPS_INSTALL" --disable-shared --enable-static \
         && run_checked /usr/bin/make -j"$BUILD_JOBS" && run_checked /usr/bin/make install) || fail "SQLite build failed"
 }
 
@@ -326,6 +403,36 @@ plat_python_configure_arch_flags() {
         # Never built (plan 2.4): GPL, or display libraries; whatever -dev packages the machine has
         py_cv_module__tkinter=n/a py_cv_module_readline=n/a py_cv_module__gdbm=n/a py_cv_module__dbm=n/a
     )
+    if [ -n "$PLAT_CROSS_TRIPLE" ]; then
+        # A cross build: CPython runs a Python of the same version for this machine wherever the
+        # build runs Python (plat_cross_build_python), and is told what it cannot test on the
+        # target: Linux has /dev/ptmx, not /dev/ptc, and a working getaddrinfo (CPython's
+        # cross-compiling notes give the same answers)
+        local build_python="$(plat_cross_build_python)"
+        [ -n "$build_python" ] || exit 1
+        PLAT_PYTHON_CONFIGURE_FLAGS+=(
+            --build="$(plat_machine_arch)-linux-gnu" --host="$PLAT_CROSS_TRIPLE" --with-build-python="$build_python"
+            ac_cv_file__dev_ptmx=yes ac_cv_file__dev_ptc=no ac_cv_buggy_getaddrinfo=no
+        )
+    fi
+}
+
+# The Python of this machine a cross build runs (configure's --with-build-python): PYEMBED_BUILD_PYTHON,
+# else the native build's own, in its build tree after a replay build, else in its default output
+# folder (a sequential build moves it there). Fails, saying where it looked, when there is none.
+plat_cross_build_python() {
+    local native_install="${BUILD_ROOT}/python-${VERSION}-$(plat_machine_arch)/install/bin/python${MAJOR_MINOR}"
+    local native_output="${START_DIR}/Python-${VERSION}-$(plat_machine_arch)/bin/python${MAJOR_MINOR}"
+    local build_python
+    if [ -n "${PYEMBED_BUILD_PYTHON:-}" ]; then
+        build_python="$PYEMBED_BUILD_PYTHON"
+    elif [ -x "$native_install" ]; then
+        build_python="$native_install"
+    else
+        build_python="$native_output"
+    fi
+    [ -x "$build_python" ] || fail "a cross build needs Python $VERSION for this machine at $native_install or $native_output (PYEMBED_BUILD_PYTHON: ${PYEMBED_BUILD_PYTHON:-not set}): build it first (--arch=$(plat_machine_arch), default --output) or set PYEMBED_BUILD_PYTHON"
+    echo "$build_python"
 }
 
 # --- post-processing ------------------------------------------------------------
@@ -363,7 +470,7 @@ plat_install_openssl_libs() {
     local crypto_file="$(plat_shared_lib_file libcrypto)"
     run_checked /bin/cp -v "$OPENSSL_INSTALL/lib/libssl.so.$so_version" "$lib/$ssl_file"
     run_checked /bin/cp -v "$OPENSSL_INSTALL/lib/libcrypto.so.$so_version" "$lib/$crypto_file"
-    /usr/bin/strip --strip-unneeded "$lib/$ssl_file" "$lib/$crypto_file"
+    "$(plat_strip_tool)" --strip-unneeded "$lib/$ssl_file" "$lib/$crypto_file"
     run_checked "$PATCHELF" --set-soname "$ssl_file" "$lib/$ssl_file"
     run_checked "$PATCHELF" --set-soname "$crypto_file" "$lib/$crypto_file"
     run_checked "$PATCHELF" --replace-needed "libcrypto.so.$so_version" "$crypto_file" "$lib/$ssl_file"
@@ -440,19 +547,20 @@ plat_post_install_modules() {
 
 plat_strip_debug_symbols() {
     echo "  From python${MAJOR_MINOR} tool"
-    /usr/bin/strip --strip-all "$INSTALL_DIR/bin/python${MAJOR_MINOR}"
+    "$(plat_strip_tool)" --strip-all "$INSTALL_DIR/bin/python${MAJOR_MINOR}"
     echo "  From all shared libraries"
-    /usr/bin/find "$INSTALL_DIR" -type f \( -name "*.so" -o -name "*.so.*" \) -exec /usr/bin/strip --strip-unneeded {} \;
+    /usr/bin/find "$INSTALL_DIR" -type f \( -name "*.so" -o -name "*.so.*" \) -exec "$(plat_strip_tool)" --strip-unneeded {} \;
 }
 
 # --- verification ---------------------------------------------------------------
 
-# Every ELF file is for this machine and needs no glibc newer than the floor
+# Every ELF file is for the build's machine (the target's in a cross build) and needs no glibc
+# newer than the floor
 plat_verify_binaries() {
     echo
     echo "==== Verifying ELF machine and glibc floor ($GLIBC_FLOOR) ===="
     echo
-    local machine="$(plat_machine_arch)"
+    local machine="$(plat_built_arch)"
     local expect
     case "$machine" in
         aarch64) expect="AArch64" ;;
@@ -535,7 +643,7 @@ plat_relocate_installed_modules() { # <python folder>
 
 plat_strip_installed_modules() { # <python folder>
     echo "  From all .so files"
-    /usr/bin/find "$1" -type f \( -name "*.so" -o -name "*.so.*" \) -exec echo "  Stripping {}" \; -exec /usr/bin/strip --strip-unneeded {} \;
+    /usr/bin/find "$1" -type f \( -name "*.so" -o -name "*.so.*" \) -exec echo "  Stripping {}" \; -exec "$(plat_strip_tool)" --strip-unneeded {} \;
 }
 
 # What a wheel may need from the system besides PLAT_SYSTEM_LIBRARIES: the manylinux policy's list

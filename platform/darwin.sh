@@ -244,6 +244,16 @@ plat_python_environment_flag() {
     echo "MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET}"
 }
 
+# PGO always: a macOS build runs on a machine that runs both of its architectures
+plat_python_pgo_flag() {
+    echo "--enable-optimizations"
+}
+
+# The built interpreter always runs here (a universal one natively or under Rosetta)
+plat_runs_built_python() {
+    return 0
+}
+
 # No extra library search folders on macOS: zlib, bzip2, libffi and SQLite come from the SDK
 plat_python_ldflags() {
     return 0
