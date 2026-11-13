@@ -19,6 +19,11 @@ PLAT_FILES_DIR="$_plat_dir"
 # unset value takes the default: an empty one (--glibc-floor with no value) fails validation
 GLIBC_FLOOR="${GLIBC_FLOOR-2.41}"
 
+# True: Linux binaries are checked against GLIBC_FLOOR (the replay steps are handed it)
+plat_uses_glibc_floor() {
+    return 0
+}
+
 # The bundled OpenSSL is renamed (libssl-pyembed.so.N, libcrypto-pyembed.so.N, with matching shared
 # object names), so a system libssl.so.N loaded first by anything in the process cannot take its
 # place. N is the shared object version, OpenSSL's major version since 3.0 (libssl.so.3, libssl.so.4).
@@ -218,7 +223,8 @@ plat_build_zstd_lib() { # <architecture> <zstd lib folder>
 # of configure_python
 plat_extra_dependency_outputs() {
     local lib="${BUILD_FLAVOR_DIR}/deps-install/lib"
-    printf '%s\n' "$lib/libz.a" "$lib/libbz2.a" "$lib/libffi.a" "$lib/libsqlite3.a"
+    # And their headers, which configure needs beside the libraries
+    printf '%s\n' "$lib/libz.a" "$lib/libbz2.a" "$lib/libffi.a" "$lib/libsqlite3.a" "${BUILD_FLAVOR_DIR}/deps-install/include"
 }
 
 # zlib, bzip2, libffi and SQLite, static, into $LINUX_DEPS_INSTALL (macOS takes them from the SDK)

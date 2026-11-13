@@ -35,7 +35,7 @@ REPLAY_MIN_VERSION="2.2"  # the release that introduced the execution cache
 TASK=""                   # internal: run a single named build step and exit
 START_DIR_OVERRIDE=""     # internal: anchor paths independently of the cwd
 
-show_help() {
+show_help() { # [exit status: 0 for --help, 2 for a bad option]
     cat <<EOF
 Usage: $0 [OPTIONS]
 
@@ -82,7 +82,7 @@ Example:
   ./build-embedded-python.sh --use-replay --lzma-version=auto
   ./build-embedded-python.sh --use-replay --replay-dry-run   # what would rebuild?
 EOF
-    exit 0
+    exit "${1:-0}"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -121,7 +121,7 @@ while [[ $# -gt 0 ]]; do
         --start-dir=*) START_DIR_OVERRIDE="${1#*=}" ;;
         --start-dir) shift; START_DIR_OVERRIDE="$1" ;;
 
-        *) echo "Unknown option: $1"; show_help ;;
+        *) echo "Unknown option: $1" >&2; show_help 2 >&2 ;;
     esac
     shift
 done
@@ -1616,12 +1616,13 @@ set_task_arguments() {
             TASK_ARGS+=("--output=$FINAL_DIR") ;;
     esac
 
-    # The glibc floor (Linux; unset on macOS, whose steps stay as they were): checked when the
-    # tools are prepared (postprocess) and against every binary (verify). An empty one is handed on
-    # too, so the step rejects it as the sequential build does instead of taking the default
+    # The glibc floor (Linux only: on macOS, where it is ignored, it would only change the steps'
+    # cache identity, owner 2026-11-12): checked when the tools are prepared (postprocess) and
+    # against every binary (verify). An empty one is handed on too, so the step rejects it as the
+    # sequential build does instead of taking the default
     case "$task" in
         postprocess|verify)
-            if [ -n "${GLIBC_FLOOR+set}" ]; then
+            if plat_uses_glibc_floor && [ -n "${GLIBC_FLOOR+set}" ]; then
                 TASK_ARGS+=("--glibc-floor=$GLIBC_FLOOR")
             fi
             ;;
@@ -1735,9 +1736,12 @@ generate_playlist() {
 
     add_execute_step fetch_openssl  --outputs "$ossl_tarball"
     add_execute_step unpack_openssl --inputs "$ossl_tarball" --outputs "$ossl_configure"
+    # Each dependency build declares its include folder beside its libraries (owner, 2026-11-12):
+    # were replay to restore the declared outputs into a cleaned build folder, configure would
+    # otherwise find the libraries without their headers
     add_execute_step build_openssl \
         --inputs "$ossl_configure" ${toolchain[@]+"${toolchain[@]}"} \
-        --outputs "$libssl" "$libcrypto"
+        --outputs "$libssl" "$libcrypto" "$OPENSSL_INSTALL/include"
 
     # Inputs of the Python configure step, grown as the optional pieces are
     # switched on. Declaration order does not matter; presence does.
@@ -1748,7 +1752,7 @@ generate_playlist() {
         add_execute_step unpack_xz --inputs "$xz_tarball" --outputs "$xz_configure"
         add_execute_step build_xz \
             --inputs "$xz_configure" ${toolchain[@]+"${toolchain[@]}"} \
-            --outputs "$liblzma"
+            --outputs "$liblzma" "$XZ_INSTALL/include"
         add_execute_step setup_lzma_module \
             --inputs "$liblzma" "$py_configure" \
             --outputs "$setup_local"
@@ -1761,7 +1765,7 @@ generate_playlist() {
         add_execute_step unpack_zstd --inputs "$zstd_tarball" --outputs "$zstd_makefile"
         add_execute_step build_zstd \
             --inputs "$zstd_makefile" ${toolchain[@]+"${toolchain[@]}"} \
-            --outputs "$libzstd"
+            --outputs "$libzstd" "$ZSTD_INSTALL/include"
 
         configure_inputs+=("$libzstd")
     fi

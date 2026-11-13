@@ -15,6 +15,12 @@ PLAT_FILES_DIR="$_plat_dir"
 # The macOS release the distribution runs on, at least
 MACOSX_DEPLOYMENT_TARGET="11.0"
 
+# False: --glibc-floor is Linux's; macOS ignores it, and its replay steps are not handed it, so
+# the option does not change their cache identity
+plat_uses_glibc_floor() {
+    return 1
+}
+
 # --- architectures ----------------------------------------------------------
 
 plat_default_arch() {
