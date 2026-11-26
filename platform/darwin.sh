@@ -419,7 +419,10 @@ plat_post_install_modules() {
     # Fatal: shipping without certifi silently disables certificate verification
     # for anything that relies on it, and a transient PyPI failure would
     # otherwise be recorded by the cache as a completed post-processing step.
-    run_checked "${INSTALL_DIR}/bin/python${MAJOR_MINOR}" -m pip install --verbose certifi --trusted-host pypi.org --trusted-host pypi.python.org --trusted-host files.pythonhosted.org
+    # pip checks the servers' certificates on its own (through the system trust store), so it
+    # needs no certifi to fetch certifi. Never pass --trusted-host here: it turns that check off
+    # and lets anyone in the network path supply the modules that ship in the distribution.
+    run_checked "${INSTALL_DIR}/bin/python${MAJOR_MINOR}" -m pip install --verbose certifi
 
 	# For universal builds only: install universalPip to enable universal2 module installs later
      if [ "$ARCH" = "universal" ]; then
@@ -429,10 +432,10 @@ plat_post_install_modules() {
          # Force regex to build universal2 before uPip (uPip depends on regex)
          echo "  Installing regex as universal2 first..."
          export ARCHFLAGS="-arch x86_64 -arch arm64"
-         "${INSTALL_DIR}/bin/python${MAJOR_MINOR}" -m pip install --verbose --no-binary :all: --no-deps regex --trusted-host pypi.org --trusted-host pypi.python.org --trusted-host files.pythonhosted.org
+         "${INSTALL_DIR}/bin/python${MAJOR_MINOR}" -m pip install --verbose --no-binary :all: --no-deps regex
          unset ARCHFLAGS
 
-         "${INSTALL_DIR}/bin/python${MAJOR_MINOR}" -m pip install --verbose universalPip --trusted-host pypi.org --trusted-host pypi.python.org --trusted-host files.pythonhosted.org
+         "${INSTALL_DIR}/bin/python${MAJOR_MINOR}" -m pip install --verbose universalPip
 
         # Patch the broken uPip script (wrong import: uPip.cli instead of universalPip.cli)
         local upip_script="${INSTALL_DIR}/bin/uPip"

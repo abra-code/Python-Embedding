@@ -93,7 +93,7 @@ install_modules() {
     if [ -x "$upip_bin" ] && [ $IS_UNIVERSAL -eq 0 ]; then
         # A distribution built before the delocate patch gets it here (platform layer)
         plat_prepare_universal_installs "$PYTHON_DIR" "$MAJOR_MINOR" || fail "cannot prepare uPip's universal2 installs"
-        echo "  uPip found - installing one module at a time (no --trusted-host support)"
+        echo "  uPip found - installing one module at a time"
 
         local mod
         for mod in "${MODULES[@]}"; do
@@ -103,8 +103,7 @@ install_modules() {
             if [ $upip_result -ne 0 ]; then
                 echo "      uPip failed (exit $upip_result) - falling back to pip with ARCHFLAGS=\"-arch x86_64 -arch arm64\""
                 export ARCHFLAGS="-arch x86_64 -arch arm64"
-                "${PYTHON_BIN}" -m pip install --no-binary :all: --force-reinstall "$mod" \
-                    --trusted-host pypi.org --trusted-host pypi.python.org --trusted-host files.pythonhosted.org
+                "${PYTHON_BIN}" -m pip install --no-binary :all: --force-reinstall "$mod"
                 pip_result=$?
                 unset ARCHFLAGS
                 if [ "$pip_result" -ne 0 ]; then
@@ -119,13 +118,11 @@ install_modules() {
             echo "  uPip not found - using regular pip"
             export ARCHFLAGS="-arch x86_64 -arch arm64"
             "${PYTHON_BIN}" -m pip install --no-binary :all: --force-reinstall \
-                --trusted-host pypi.org --trusted-host pypi.python.org --trusted-host files.pythonhosted.org \
                 "${MODULES[@]}"
             pip_result=$?
             unset ARCHFLAGS
         else
             "${PYTHON_BIN}" -m pip install --verbose \
-                --trusted-host pypi.org --trusted-host pypi.python.org --trusted-host files.pythonhosted.org \
                 "${MODULES[@]}"
             pip_result=$?
         fi
