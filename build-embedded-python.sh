@@ -89,6 +89,32 @@ EOF
     exit "${1:-0}"
 }
 
+# A version names files under build/downloads, the build folder (which rm -rf removes later) and
+# arguments of the replay playlist, so whatever is given or detected must look like a version: a
+# digit first, then letters, digits, dots, underscores and hyphens, and no "..". Real versions such
+# as 3.14.7, 1.1.1w and 3.6.0-beta1 pass.
+is_version_string() {
+    case "$1" in
+        *..*) return 1 ;;
+    esac
+    [[ "$1" =~ ^[0-9][A-Za-z0-9._-]*$ ]]
+}
+
+# <option> <value> <words the option also accepts...>
+check_version_option() {
+    local option="$1"
+    local value="$2"
+    shift 2
+    local word
+    for word in "$@"; do
+        [ "$value" = "$word" ] && return 0
+    done
+    if ! is_version_string "$value"; then
+        echo "Error: $option is not a version: \"$value\"" >&2
+        exit 2
+    fi
+}
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --help) show_help ;;
@@ -130,6 +156,11 @@ while [[ $# -gt 0 ]]; do
     esac
     shift
 done
+
+check_version_option --version "$VERSION" auto
+check_version_option --openssl-version "$OPENSSL_VERSION" auto
+check_version_option --lzma-version "$XZ_VERSION" auto none
+check_version_option --zstd-version "$ZSTD_VERSION" auto none
 
 # Normalize FINAL_DIR to absolute path right after parsing
 if [ -n "$FINAL_DIR" ]; then
@@ -199,7 +230,7 @@ detect_latest_python() {
         
     # Strategy 1: Try GitHub tags API
     echo "  Trying GitHub API for cpython tags..."
-    local tags_json=$(/usr/bin/curl -s --fail --max-time 10 "https://api.github.com/repos/python/cpython/tags?per_page=20" 2>/dev/null || echo "")
+    local tags_json=$(/usr/bin/curl -s --fail --max-time 10 --proto '=https' "https://api.github.com/repos/python/cpython/tags?per_page=20" 2>/dev/null || echo "")
     
     if [ -n "$tags_json" ]; then
         # Extract stable version tags (v3.x.y format, excluding alpha/beta/rc)
@@ -218,7 +249,7 @@ detect_latest_python() {
     
     # Strategy 2: Scrape GitHub tags page as fallback
     echo "  Trying GitHub tags page scraping..."
-    local tags_page=$(/usr/bin/curl -s --fail --max-time 10 "https://github.com/python/cpython/tags" 2>/dev/null || echo "")
+    local tags_page=$(/usr/bin/curl -s --fail --max-time 10 --proto '=https' "https://github.com/python/cpython/tags" 2>/dev/null || echo "")
     
     if [ -n "$tags_page" ]; then
         local latest_tag=$(echo "$tags_page" | \
@@ -237,7 +268,7 @@ detect_latest_python() {
     # Strategy 3: Parse python.org/downloads/source/
     # This does not seem to work. curl return status 56 and the result is empty
     echo "  Trying python.org downloads page..."
-    local downloads_page=$(/usr/bin/curl -s --fail --max-time 10 \
+    local downloads_page=$(/usr/bin/curl -s --fail --max-time 10 --proto '=https' \
         -H "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" \
         "https://www.python.org/downloads/source/" 2>/dev/null || echo "")
     
@@ -359,7 +390,10 @@ download_to() {
     fi
 
     /bin/rm -f "$partial"
-    if ! /usr/bin/curl -L --fail --show-error "$@" -o "$partial" "$url"; then
+    # https only, redirects included. No overall time limit (archives are large), but a server
+    # that sends nothing for 2 minutes ends the download instead of stalling the build.
+    if ! /usr/bin/curl -L --fail --show-error --proto '=https' --proto-redir '=https' \
+            --connect-timeout 30 --speed-limit 1 --speed-time 120 "$@" -o "$partial" "$url"; then
         /bin/rm -f "$partial"
         return 1
     fi
@@ -406,10 +440,14 @@ download_python() {
 detect_latest_openssl() {
     echo "Detecting latest stable OpenSSL version"
 
-    local latest_url=$(/usr/bin/curl -s --head -w '%{redirect_url}' https://github.com/openssl/openssl/releases/latest 2>/dev/null || echo "")
+    local latest_url=$(/usr/bin/curl -s --head --max-time 10 --proto '=https' -w '%{redirect_url}' https://github.com/openssl/openssl/releases/latest 2>/dev/null || echo "")
 
+    local tag=""
     if [[ "$latest_url" =~ /tag/openssl-([^/]+)$ ]]; then
-        OPENSSL_VERSION="${BASH_REMATCH[1]}"
+        tag="${BASH_REMATCH[1]}"
+    fi
+    if [ -n "$tag" ] && is_version_string "$tag"; then
+        OPENSSL_VERSION="$tag"
         echo "  Detected: $OPENSSL_VERSION"
     else
         OPENSSL_VERSION="3.6.0"
@@ -420,7 +458,7 @@ detect_latest_openssl() {
 
 detect_latest_openssl_36x() {
     echo "  Detecting latest stable OpenSSL 3.6.x version..."
-    local releases_json=$(/usr/bin/curl -s --fail --max-time 10 \
+    local releases_json=$(/usr/bin/curl -s --fail --max-time 10 --proto '=https' \
         "https://api.github.com/repos/openssl/openssl/releases?per_page=50" 2>/dev/null || echo "")
 
     if [ -n "$releases_json" ]; then
@@ -495,9 +533,9 @@ fetch_openssl() {
         # ("<hash> *<file>", which shasum --check reads): a tarball fetched from GitHub was
         # otherwise never verified, and on a machine that reaches only GitHub that is every time.
         local checksum_downloaded=false
-        /usr/bin/curl -L --silent --fail -o "${tarball}.sha256" "$checksum_url" && checksum_downloaded=true
+        /usr/bin/curl -L --silent --fail --proto '=https' --proto-redir '=https' --max-time 30 -o "${tarball}.sha256" "$checksum_url" && checksum_downloaded=true
         if ! $checksum_downloaded; then
-            /usr/bin/curl -L --silent --fail -o "${tarball}.sha256" "${github_url}.sha256" && checksum_downloaded=true
+            /usr/bin/curl -L --silent --fail --proto '=https' --proto-redir '=https' --max-time 30 -o "${tarball}.sha256" "${github_url}.sha256" && checksum_downloaded=true
             if $checksum_downloaded; then
                 echo "  Checksum file from GitHub (openssl.org unreachable)"
             fi
@@ -597,10 +635,14 @@ build_openssl() {
 detect_latest_xz() {
     echo "Detecting latest stable xz version..."
 
-    local latest_url=$(/usr/bin/curl -s --head -w '%{redirect_url}' https://github.com/tukaani-project/xz/releases/latest 2>/dev/null || echo "")
+    local latest_url=$(/usr/bin/curl -s --head --max-time 10 --proto '=https' -w '%{redirect_url}' https://github.com/tukaani-project/xz/releases/latest 2>/dev/null || echo "")
 
+    local tag=""
     if [[ "$latest_url" =~ /tag/v([^/]+)$ ]]; then
-        XZ_VERSION="${BASH_REMATCH[1]}"
+        tag="${BASH_REMATCH[1]}"
+    fi
+    if [ -n "$tag" ] && is_version_string "$tag"; then
+        XZ_VERSION="$tag"
         echo "  Detected: $XZ_VERSION"
     else
         XZ_VERSION="5.8.3"
@@ -716,10 +758,16 @@ zstd_wanted() {
 detect_latest_zstd() {
     echo "Detecting latest stable zstd version..."
 
-    local latest_url=$(/usr/bin/curl -s --head -w '%{redirect_url}' https://github.com/facebook/zstd/releases/latest 2>/dev/null || echo "")
+    # The repository moved from facebook/zstd to meta/zstd. The old address's releases/latest
+    # redirects to the new releases/latest, not to a tag, so detection there always fell back.
+    local latest_url=$(/usr/bin/curl -s --head --max-time 10 --proto '=https' -w '%{redirect_url}' https://github.com/meta/zstd/releases/latest 2>/dev/null || echo "")
 
+    local tag=""
     if [[ "$latest_url" =~ /tag/v([0-9][0-9.]*)$ ]]; then
-        ZSTD_VERSION="${BASH_REMATCH[1]}"
+        tag="${BASH_REMATCH[1]}"
+    fi
+    if [ -n "$tag" ] && is_version_string "$tag"; then
+        ZSTD_VERSION="$tag"
         echo "  Detected: $ZSTD_VERSION"
     else
         ZSTD_VERSION="1.5.7"
@@ -738,7 +786,7 @@ fetch_zstd() {
     echo
 
     local tarball; tarball=$(zstd_tarball_path)
-    local url="https://github.com/facebook/zstd/releases/download/v${ZSTD_VERSION}/zstd-${ZSTD_VERSION}.tar.gz"
+    local url="https://github.com/meta/zstd/releases/download/v${ZSTD_VERSION}/zstd-${ZSTD_VERSION}.tar.gz"
 
     echo "Downloading zstd source (${ZSTD_VERSION})..."
     /bin/mkdir -pv "$DOWNLOAD_DIR"

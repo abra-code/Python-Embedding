@@ -255,7 +255,7 @@ bootstrap_from_pkg() {
     log "  Looking up the latest replay release..."
 
     local url=""
-    local api_json=$(/usr/bin/curl -sL --fail --max-time 30 "$RELEASES_API" 2>/dev/null || echo "")
+    local api_json=$(/usr/bin/curl -sL --fail --max-time 30 --proto '=https' --proto-redir '=https' "$RELEASES_API" 2>/dev/null || echo "")
     if [ -n "$api_json" ]; then
         # Anchored to the release-asset path rather than matching any ".pkg"
         # URL in the response, so a field that happens to precede "assets" and
@@ -269,7 +269,7 @@ bootstrap_from_pkg() {
     # the fallback that keeps an unauthenticated machine working.
     if [ -z "$url" ]; then
         log "  Release API unavailable - scraping the releases page"
-        local page=$(/usr/bin/curl -sL --fail --max-time 30 "$RELEASES_PAGE" 2>/dev/null || echo "")
+        local page=$(/usr/bin/curl -sL --fail --max-time 30 --proto '=https' --proto-redir '=https' "$RELEASES_PAGE" 2>/dev/null || echo "")
         local rel=$(echo "$page" | /usr/bin/grep -oE "/${RELEASE_ASSET_PATH}/[^\"]*\.pkg" | /usr/bin/head -1)
         [ -n "$rel" ] && url="https://github.com${rel}"
     fi
@@ -285,7 +285,7 @@ bootstrap_from_pkg() {
     tmp=$(/usr/bin/mktemp -d -t replay-bootstrap) || return 1
 
     local pkg="$tmp/${url##*/}"
-    if ! /usr/bin/curl -fsSL --max-time 300 -o "$pkg" "$url"; then
+    if ! /usr/bin/curl -fsSL --max-time 300 --proto '=https' --proto-redir '=https' -o "$pkg" "$url"; then
         log "  ${RED}Download failed${RESET}"
         /bin/rm -rf "$tmp"
         return 1
@@ -355,7 +355,8 @@ bootstrap_from_source() {
     else
         tmp=$(/usr/bin/mktemp -d -t replay-source) || return 1
         log "  Cloning $SOURCE_REPO"
-        if ! /usr/bin/git clone --depth 1 "$SOURCE_REPO" "$tmp/replay" >&2; then
+        # https only, as for every download: git would otherwise follow a redirect to plain http
+        if ! /usr/bin/git -c protocol.http.allow=never clone --depth 1 "$SOURCE_REPO" "$tmp/replay" >&2; then
             log "  ${RED}Clone failed${RESET}"
             /bin/rm -rf "$tmp"
             return 1
