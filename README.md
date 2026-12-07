@@ -135,12 +135,13 @@ Either way, conditional imports found in the modules that loaded are made uncond
 PY=/path/to/MyApp/embedded/Python           # the distribution to thin
 SCRIPTS=/path/to/MyApp/entry-point-scripts  # a dir of .py entry points
 ROOT=/path/to/MyApp                         # everything above lives under here
+SCRATCH="$(mktemp -d)"                      # private folder for traced processes; the profile must allow writes there
 
 # Inspect what is removable. No change to the distribution - but module-level code of
 # everything the scripts import DOES run, so confine it (see Isolation below).
 "$PY/bin/python3" analyze_python_deps.py --python "$PY" \
     --auto-trace-scripts "$SCRIPTS" --root "$ROOT" --check-isolation \
-    --sandbox-profile trace.sb --scratch /tmp/thin-scratch
+    --sandbox-profile trace.sb --scratch "$SCRATCH"
 
 # Thin + verify (run after building the app; a rebuild restores the full Python).
 # --dry-run first to preview; add --arch arm64 to also slice universal binaries.

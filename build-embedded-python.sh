@@ -174,8 +174,11 @@ else
     START_DIR="$(pwd)"
 fi
 
-# this env var prevents creating .pyc precompiled files in the installation location
-export PYTHONPYCACHEPREFIX='/tmp/Pyc'
+# This variable keeps the build's .pyc files out of the installation. The
+# folder is inside the build tree, never a fixed name in /tmp: CPython loads a
+# hash-based .pyc without looking at the source, so whoever creates a shared
+# folder first decides what the new interpreter runs during the build.
+export PYTHONPYCACHEPREFIX="${START_DIR}/build/pycache"
 
 # Abort the current process with a message. In the sequential build this stops
 # the run; in a playlist step it fails that step, which replay reports and,
@@ -297,7 +300,7 @@ prepare() {
 
     compute_paths
 
-    /bin/mkdir -pv "${PYTHONPYCACHEPREFIX}"
+    /bin/mkdir -pv -m 700 "${PYTHONPYCACHEPREFIX}"
     /bin/mkdir -pv "${DOWNLOAD_DIR}"
 
     # The tools the system's post-processing needs (Linux: patchelf)
@@ -1419,7 +1422,7 @@ run_task() {
     esac
 
     # prepare() normally does this; a playlist step never calls prepare.
-    /bin/mkdir -p "${PYTHONPYCACHEPREFIX}"
+    /bin/mkdir -p -m 700 "${PYTHONPYCACHEPREFIX}"
 
     case "$TASK" in
         fetch_python)        fetch_python ;;
@@ -1805,7 +1808,7 @@ build_with_replay() {
     local playlist="${BUILD_FLAVOR_DIR}/build-playlist.json"
     local cache_dir="${BUILD_ROOT}/.replay-cache"
 
-    /bin/mkdir -pv "${PYTHONPYCACHEPREFIX}"
+    /bin/mkdir -pv -m 700 "${PYTHONPYCACHEPREFIX}"
     /bin/mkdir -pv "$DOWNLOAD_DIR"
     /bin/mkdir -pv "$BUILD_FLAVOR_DIR"
 

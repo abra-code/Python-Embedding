@@ -482,7 +482,6 @@ plat_verify_binaries() {
     local failed=0
     local total=0
     local binary file_info
-    local temp_list="/tmp/verify_binaries_$$"
 
     local executable_files=$(/usr/bin/find "$target_dir" -type f \( -name '*.dylib' -o -name '*.so' -o -perm -u+x \))
 
