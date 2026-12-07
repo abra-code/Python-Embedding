@@ -38,7 +38,7 @@
 
 set -uo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(CDPATH= cd -P -- "$(/usr/bin/dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ANALYZER="$SCRIPT_DIR/analyze_python_deps.py"
 APPLY="$SCRIPT_DIR/thin_with_plan.sh"
 [ -f "$ANALYZER" ] || { echo "Error: analyze_python_deps.py not found next to this script"; exit 1; }

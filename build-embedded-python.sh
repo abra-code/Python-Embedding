@@ -4,6 +4,12 @@
 
 set -uo pipefail
 
+# The builder's own Python settings stay out of the build. PYTHONPATH, PYTHONHOME, a start-up file
+# or a per-user site folder would otherwise reach every python3 this script runs, the freshly built
+# one included, and could add to or replace the modules it installs and checks.
+unset PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONUSERBASE
+export PYTHONNOUSERSITE=1
+
 RED=$(printf '\033[91m')
 GREEN=$(printf '\033[92m')
 RESET=$(printf '\033[0m')
@@ -176,7 +182,7 @@ if [ -n "$FINAL_DIR" ]; then
     FINAL_DIR="${FINAL_DIR%/}"   # remove trailing slash if any
 fi
 
-SCRIPT_DIR="$(cd "$(/usr/bin/dirname "$0")" >/dev/null 2>&1 && pwd)"  # absolute path to script dir
+SCRIPT_DIR="$(CDPATH= cd -P -- "$(/usr/bin/dirname -- "$0")" >/dev/null 2>&1 && pwd)"  # absolute path to script dir
 SCRIPT_PATH="$SCRIPT_DIR/$(/usr/bin/basename "$0")"  # absolute path to this script
 
 # What differs between macOS and Linux: the plat_* functions (platform/darwin.sh, platform/linux.sh)
