@@ -63,7 +63,8 @@ Options:
                               "none" builds Python without _zstd
   --glibc-floor=VERSION       Linux: the newest glibc a binary may need (default 2.41, Debian 13);
                               the build fails above it. Also the GLIBC_FLOOR variable. macOS ignores it
-  --output=path/to/final/dir  Optional path to final directory to place built products
+  --output=path/to/final/dir  The folder that becomes the distribution (replaced if it is one;
+                              an existing folder must be empty or an earlier distribution)
   --offline           Build only from build/downloads: fail instead of fetching, and skip the
                       sanity test's HTTPS fetch. Needs explicit versions (no "auto"). Linux only
                       (the macOS build installs certifi and universalPip from PyPI). Also the
@@ -326,6 +327,85 @@ compute_paths() {
     fi
 }
 
+# The finalize step deletes $FINAL_DIR before putting the new distribution there, so a mistaken
+# --output (the home folder, or "the folder to put it in") would delete everything in it. Refuse
+# a folder that is or holds the home folder, the build's start folder, this repository or the
+# build's install tree, and an existing folder that is neither empty nor an earlier
+# distribution. Run early, so a mistake fails before the build, and again right before the
+# deletion.
+check_output_dir() {
+    local target="$FINAL_DIR"
+    if [ -z "$target" ] || [ "$target" = "/" ]; then
+        fail "--output must name a folder below /, not \"$target\""
+    fi
+    # "dist/." would survive rm -rf and the new tree would land inside the folder
+    if [ "${target##*/}" = "." ] || [ "${target##*/}" = ".." ]; then
+        fail "--output must not end in . or ..: $target"
+    fi
+    if [ -L "$target" ]; then
+        fail "--output is a symbolic link: $target (name the folder itself)"
+    fi
+    if [ ! -e "$target" ]; then
+        return 0
+    fi
+    if [ ! -d "$target" ]; then
+        fail "--output exists and is not a folder: $target"
+    fi
+    local real
+    real="$(CDPATH= cd -P -- "$target" 2>/dev/null && pwd -P)"
+    if [ -z "$real" ]; then
+        fail "cannot open the --output folder: $target"
+    fi
+    if [ "$real" = "/" ]; then
+        fail "--output must name a folder below /, not \"$target\""
+    fi
+
+    # The install tree too: finalize moves or copies it into $FINAL_DIR after the deletion.
+    # Each protected folder and its parents are compared with $real by identity (-ef: same device
+    # and inode), not by spelling: a case-insensitive volume or a macOS firmlink
+    # (/System/Volumes/Data/Users) gives one folder several real paths.
+    local protected protected_real ancestor
+    for protected in "${HOME:-}" "$START_DIR" "$SCRIPT_DIR" "${INSTALL_DIR:-}"; do
+        [ -n "$protected" ] || continue
+        protected_real="$(CDPATH= cd -P -- "$protected" 2>/dev/null && pwd -P)"
+        [ -n "$protected_real" ] || continue
+        ancestor="$protected_real"
+        while [ -n "$ancestor" ]; do
+            if [ "$ancestor" -ef "$real" ]; then
+                fail "--output would delete $target, which is or holds $protected. Name a folder for the distribution itself, such as $target/Python-${VERSION}-${ARCH}"
+            fi
+            ancestor="${ancestor%/*}"
+        done
+    done
+
+    local listing
+    listing="$(/bin/ls -A -- "$real")"
+    local ls_status=$?
+    if [ "$ls_status" -ne 0 ]; then
+        fail "cannot list the --output folder: $target"
+    fi
+    if [ -z "$listing" ]; then
+        return 0
+    fi
+    local has_python=false
+    local has_lib=false
+    local entry
+    for entry in "$real"/bin/python3*; do
+        if [ -e "$entry" ] || [ -L "$entry" ]; then
+            has_python=true
+        fi
+    done
+    for entry in "$real"/lib/python3.*; do
+        if [ -d "$entry" ]; then
+            has_lib=true
+        fi
+    done
+    if ! $has_python || ! $has_lib; then
+        fail "--output folder is not empty and is not an earlier distribution (no bin/python3* and lib/python3.*), so it is not replaced: $target. Name a new or empty folder, such as $target/Python-${VERSION}-${ARCH}"
+    fi
+    return 0
+}
+
 prepare() {
     echo
     echo "==== Starting build ===="
@@ -340,6 +420,7 @@ prepare() {
     fi
 
     compute_paths
+    check_output_dir
 
     /bin/mkdir -pv -m 700 "${PYTHONPYCACHEPREFIX}"
     /bin/mkdir -pv "${DOWNLOAD_DIR}"
@@ -1299,6 +1380,7 @@ finalize() {
     echo "==== Moving final installation to $FINAL_DIR ===="
     echo
 
+    check_output_dir
     /bin/rm -rf "$FINAL_DIR"  # remove dir from prior run if exists
     /bin/mkdir -pv "$(/usr/bin/dirname "$FINAL_DIR")"
     /bin/mv -v "$INSTALL_DIR" "$FINAL_DIR"
@@ -1321,6 +1403,7 @@ finalize_copy() {
     [ -x "$INSTALL_DIR/bin/python${MAJOR_MINOR}" ] \
         || fail "nothing to finalize: no interpreter at $INSTALL_DIR/bin/python${MAJOR_MINOR}"
 
+    check_output_dir
     /bin/rm -rf "$FINAL_DIR"  # remove dir from prior run if exists
     /bin/mkdir -pv "$(/usr/bin/dirname "$FINAL_DIR")"
 
@@ -1820,6 +1903,8 @@ resolve_versions() {
     fi
 
     compute_paths   # MAJOR_MINOR is needed by the OpenSSL constraint check
+    # Before replay runs anything: its finalize step, or a cache hit restoring it, replaces $FINAL_DIR
+    check_output_dir
 
     if [ "$OPENSSL_VERSION" = "auto" ]; then
         detect_latest_openssl
