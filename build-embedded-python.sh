@@ -10,6 +10,10 @@ set -uo pipefail
 unset PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONUSERBASE
 export PYTHONNOUSERSITE=1
 
+# Files this script creates are writable by their owner only, whatever umask the builder's shell
+# has: the distribution ships to other machines and is copied into applets (verify_file_modes)
+umask u=rwx,go=rx
+
 RED=$(printf '\033[91m')
 GREEN=$(printf '\033[92m')
 RESET=$(printf '\033[0m')
@@ -1433,6 +1437,7 @@ task_verify() {
     verify_universal_binaries
     verify_external_dependencies
     verify_python_symlinks
+    verify_file_modes
     verify_no_build_paths
     run_tests
     verify_required_modules

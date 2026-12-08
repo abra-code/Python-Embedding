@@ -89,6 +89,7 @@ echo "Verifying $FINAL_DIR ($ARCH)"
 verify_universal_binaries
 verify_external_dependencies
 verify_python_symlinks
+verify_file_modes
 verify_no_build_paths
 if [ "$RUN_TESTS" -eq 1 ]; then
     run_tests

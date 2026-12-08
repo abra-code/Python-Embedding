@@ -101,6 +101,35 @@ verify_python_symlinks() {
     /bin/ls -la "$python3_link"
 }
 
+# Nothing in the distribution may be writable by group or others, or setuid or setgid: it is
+# copied into applets and installed for other accounts, and a file there that another account can
+# write is code that account can change. Symbolic links are left out (their own mode is not used),
+# and so are setuid and setgid on folders: on Linux a folder made inside a setgid folder is setgid
+# too (it only passes the group on to new files), so a build under a shared group folder has them.
+verify_file_modes() {
+    echo
+    echo "==== Verifying file permissions ===="
+    echo
+
+    local offenders
+    offenders="$(/usr/bin/find "$FINAL_DIR" ! -type l \( -perm -020 -o -perm -002 -o \( ! -type d \( -perm -4000 -o -perm -2000 \) \) \) -print)"
+    local find_status=$?
+    if [ "$find_status" -ne 0 ]; then
+        fail "cannot list the files of $FINAL_DIR to check their permissions (find exit $find_status)"
+    fi
+    if [ -n "$offenders" ]; then
+        local count
+        count="$(printf '%s\n' "$offenders" | /usr/bin/wc -l | /usr/bin/tr -d ' ')"
+        echo "  ${RED}FAIL${RESET}: writable by group or others, or setuid or setgid:"
+        printf '%s\n' "$offenders" | /usr/bin/head -20 | while IFS= read -r path; do
+            /bin/ls -ld "$path"
+        done
+        fail "$count file(s) in $FINAL_DIR are writable by other accounts or setuid/setgid (remove those bits: chmod -R go-w, and chmod ug-s on the setuid or setgid ones; a replay build restoring outputs cached under a looser umask: --replay-cache-refresh)"
+    fi
+
+    echo "  ${GREEN}OK: nothing is writable by group or others, nothing is setuid or setgid${RESET}"
+}
+
 run_tests() {
     echo
     echo "==== Running basic sanity tests on the built Python ===="
