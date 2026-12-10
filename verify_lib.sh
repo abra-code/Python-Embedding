@@ -9,8 +9,8 @@
 # This file's folder: test_custom_python.py is beside it
 VERIFY_LIB_DIR="$(CDPATH= cd -P -- "$(/usr/bin/dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
-# The extension modules every distribution must have; _lzma and _zstd are added by the caller
-# when they were built
+# The extension modules every distribution must have; _zstd is added by the caller when it was
+# built (_lzma is required by default, since the build links liblzma unless --lzma-version=none)
 VERIFY_BASE_MODULES="_ssl _hashlib _ctypes _sqlite3 _bz2 zlib _decimal pyexpat _elementtree _uuid"
 
 verify_universal_binaries() {

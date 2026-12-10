@@ -28,7 +28,7 @@ VERSION="auto"
 ARCH=""                   # the platform's default (plat_default_arch) unless --arch
 ARCH_GIVEN=false          # an empty --arch= is refused (plat_validate_arch), not defaulted
 OPENSSL_VERSION="auto"
-XZ_VERSION="none"
+XZ_VERSION="auto"         # liblzma (xz-utils), linked statically; "none" skips it
 ZSTD_VERSION="auto"       # zstd for compression.zstd (Python 3.14 and later), linked statically
 FINAL_DIR=""
 
@@ -56,8 +56,8 @@ Options:
                             is not supported by Python build system. Build universal instead
   --openssl-version=VERSION   OpenSSL version (default: auto-detect latest stable)
   --lzma-version=VERSION      Build and statically link liblzma (xz-utils) at given version.
-                              Use "auto" to auto-detect, or a specific version like "5.6.4".
-                              Omit this flag to skip lzma (default: not built)
+                              Use "auto" to auto-detect (default), or a specific version like
+                              "5.6.4". "none" skips lzma (minimal builds without the lzma module)
   --zstd-version=VERSION      zstd version linked statically into _zstd (compression.zstd,
                               Python 3.14 and later): "auto" (default) detects the latest,
                               "none" builds Python without _zstd
@@ -93,8 +93,8 @@ Replay build engine (optional, off by default):
 Example:
   ./build-embedded-python.sh --version=3.13.0 --arch=arm64
   ./build-embedded-python.sh --version=auto --arch=universal
-  ./build-embedded-python.sh --version=auto --lzma-version=auto
-  ./build-embedded-python.sh --use-replay --lzma-version=auto
+  ./build-embedded-python.sh --version=auto --lzma-version=none   # minimal, without lzma
+  ./build-embedded-python.sh --use-replay
   ./build-embedded-python.sh --use-replay --replay-dry-run   # what would rebuild?
 EOF
     exit "${1:-0}"

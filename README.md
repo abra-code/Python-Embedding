@@ -7,7 +7,7 @@ Main script: `build-embedded-python.sh`
   - you may specify --arch=arm64 for single-architecture binary for Apple Silicon Macs only
   - the latest version is automatically detected and downloaded but you may specify a different Python version with --version=3.x.x
   - cross-compilation of single architecture is not supported by Python build system, i.e. you cannot build x86_64 on arm64 Mac but you can build universal binary with both architectures
-  - pass `--lzma-version=auto` to include the `lzma` module (off by default); liblzma is linked statically into it
+  - the `lzma` module is built by default: liblzma (xz-utils) is auto-detected and linked statically into it; `--lzma-version=none` leaves it out (minimal builds), `--lzma-version=X.Y.Z` pins a version
   - zstd is linked statically into `_zstd` (`compression.zstd`, Python 3.14 and later): `--zstd-version=auto` by default, `none` to leave it out; `_decimal` uses CPython's bundled libmpdec
   - configure sees none of the build machine's pkg-config libraries (Homebrew's, for example), and the build fails when a binary depends on anything outside the distribution and the system, or when a required extension module (`_ssl`, `_hashlib`, `_ctypes`, `_sqlite3`, `_bz2`, `zlib`, `_decimal`, `pyexpat`, `_elementtree`, `_uuid`, and `_lzma`, `_zstd` when built) does not import
   - the text files of the finished distribution do not name the machine that built it: the build directory recorded by Python's generated configuration files (`_sysconfigdata_*.py`, `_sysconfig_vars_*.json`, `build-details.json`) is replaced with the placeholder `/embedded-python-build`, and pip's `RECORD` entries for bytecode written outside the distribution are dropped. Install paths are unaffected, since Python derives them from where the interpreter runs. `libpython` and `libcrypto` still carry the path as compiled-in strings
@@ -48,7 +48,7 @@ These three are **app-agnostic**: you tell them where the interpreter, the entry
 `--use-replay` builds the same distribution through [replay](https://github.com/abra-code/replay) instead. The phases are emitted as a **playlist**: a JSON list of actions, each declaring the files it reads and the files it writes. replay derives the execution graph from those declarations rather than from the order they appear in, so it decides what can overlap, and since 2.2 it can skip any action whose declared world is unchanged since the last run.
 
 ```bash
-./build-embedded-python.sh --use-replay --lzma-version=auto
+./build-embedded-python.sh --use-replay
 ```
 
 Two things fall out of this that the sequential path cannot do:

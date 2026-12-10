@@ -149,13 +149,18 @@ run_test("SQLite3", test_sqlite3)
 run_test("Threading", test_threading)
 run_test("Multiprocessing", test_multiprocessing)
 run_test("Compression (zlib/gzip/bz2)", test_compression)
+# _lzma is required by default (the build links liblzma statically unless
+# --lzma-version=none): a missing module means the build did not do what it said
 try:
     import _lzma
-    run_test("LZMA compression", test_lzma)
-except ImportError:
+except ImportError as e:
     print("=== LZMA compression ===")
-    print("SKIP (lzma not available — build with --lzma-version to enable)")
+    print(f"{RED}FAIL: _lzma does not import: {e}{RESET}")
+    print(f"{RED}(expected: the build links liblzma statically; use --lzma-version=none for a minimal build){RESET}")
     print()
+    failed_count += 1
+else:
+    run_test("LZMA compression", test_lzma)
 run_test("JSON round-trip", test_json)
 run_test("ctypes (libc load)", test_ctypes)
 run_test("Decimal precision", test_decimal)
