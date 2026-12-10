@@ -150,17 +150,24 @@ run_test("Threading", test_threading)
 run_test("Multiprocessing", test_multiprocessing)
 run_test("Compression (zlib/gzip/bz2)", test_compression)
 # _lzma is required by default (the build links liblzma statically unless
-# --lzma-version=none): a missing module means the build did not do what it said
-try:
-    import _lzma
-except ImportError as e:
-    print("=== LZMA compression ===")
-    print(f"{RED}FAIL: _lzma does not import: {e}{RESET}")
-    print(f"{RED}(expected: the build links liblzma statically; use --lzma-version=none for a minimal build){RESET}")
-    print()
-    failed_count += 1
+# --lzma-version=none): a missing module means the build did not do what it said.
+# run_tests (verify_lib.sh) exports LZMA_EXPECTED=0 for a minimal build; a bare
+# run assumes the default and fails without _lzma.
+if os.environ.get("LZMA_EXPECTED", "1") != "0":
+    try:
+        import _lzma
+    except ImportError as e:
+        print("=== LZMA compression ===")
+        print(f"{RED}FAIL: _lzma does not import: {e}{RESET}")
+        print(f"{RED}(expected: the build links liblzma statically; use --lzma-version=none for a minimal build){RESET}")
+        print()
+        failed_count += 1
+    else:
+        run_test("LZMA compression", test_lzma)
 else:
-    run_test("LZMA compression", test_lzma)
+    print("=== LZMA compression ===")
+    print("SKIP (LZMA_EXPECTED=0: minimal build, _lzma not expected)")
+    print()
 run_test("JSON round-trip", test_json)
 run_test("ctypes (libc load)", test_ctypes)
 run_test("Decimal precision", test_decimal)

@@ -149,6 +149,13 @@ run_tests() {
         return 0
     fi
 
+    # Tell the sanity test whether _lzma is expected: the build knows from its own
+    # --lzma-version flag. A caller that does not know (verify_distribution.sh) leaves
+    # LZMA_EXPECTED unset and the test assumes the default build, which links liblzma;
+    # it may still override with LZMA_EXPECTED=0 for a --lzma-version=none distribution.
+    : "${LZMA_EXPECTED:=$([ "${XZ_VERSION:-auto}" = "none" ] && echo 0 || echo 1)}"
+    export LZMA_EXPECTED
+
     echo "  Executing: $python_bin $test_script"
     "$python_bin" "$test_script"
     local test_exit=$?
