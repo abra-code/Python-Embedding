@@ -226,7 +226,9 @@ plat_merge_static_lib() { # <output> <first> <second>
 # single-threaded, and compression.zstd then refuses nb_workers above 0.
 plat_build_zstd_lib() { # <architecture> <zstd lib folder>
     echo "Building libzstd.a for $1..."
-    run_checked /usr/bin/make -C "$2" -j"$BUILD_JOBS" libzstd.a-mt \
+    # BUILD_DIR is set here because Xcode exports BUILD_DIR to script phases, and zstd's makefile
+    # uses it as its object folder: every architecture then shared one folder outside the source tree.
+    run_checked /usr/bin/make -C "$2" -j"$BUILD_JOBS" libzstd.a-mt BUILD_DIR=obj/embedded \
         CC="/usr/bin/clang -arch $1" CFLAGS="-O3 -fPIC -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET}"
 }
 

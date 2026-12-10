@@ -314,7 +314,9 @@ plat_merge_static_lib() { # (one architecture: nothing to merge)
 
 plat_build_zstd_lib() { # <architecture> <zstd lib folder>
     echo "Building libzstd.a for $1..."
-    run_checked /usr/bin/make -C "$2" -j"$BUILD_JOBS" libzstd.a-mt CFLAGS="-O3 -fPIC"
+    # BUILD_DIR is set here because zstd's makefile uses an inherited BUILD_DIR (a host build system
+    # may export one) as its object folder, outside the source tree.
+    run_checked /usr/bin/make -C "$2" -j"$BUILD_JOBS" libzstd.a-mt BUILD_DIR=obj/embedded CFLAGS="-O3 -fPIC"
 }
 
 # The files plat_build_extra_dependencies makes, one per line: a replay step's outputs, and inputs
